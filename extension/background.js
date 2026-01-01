@@ -1,50 +1,33 @@
-import { decideExecution } from "./agent/decision.js";
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.action === 'OPEN_PRODUCT_TABS' && Array.isArray(msg.items)) {
+    chrome.windows.getCurrent({}, (win) => {
+      if (win?.id) {
+        chrome.windows.update(win.id, { focused: true });
+      }
 
-chrome.runtime.onMessage.addListener(async (msg) => {
-  if (msg.type !== "RUN_AGENT") return;
+      let firstTabId = null;
 
-  const [tab] = await chrome.tabs.query({
-    active: true,
-    currentWindow: true
-  });
-
-  // Inject detectors
-  await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
-    files: ["content/detectors.js"]
-  });
-
-  // Run detector
-  const [{ result: constraints }] =
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: () => window.detectConstraints()
+      msg.items.forEach((item, index) => {
+        const url = item.productLink || item.url;
+        if (typeof url === 'string' && url.startsWith('http')) {
+          chrome.tabs.create(
+            {
+              url,
+              active: index === 0
+            },
+            (tab) => {
+              if (index === 0 && tab?.id) {
+                firstTabId = tab.id;
+                chrome.tabs.update(tab.id, { active: true });
+              }
+            }
+          );
+        }
+      });
     });
 
-  console.log("Constraints detected:", constraints);
-
-  // ⭐ Decide execution mode
-  const mode = decideExecution(constraints);
-  console.log("Execution mode:", mode);
-
-  // ⭐ EXTENSION path → inject executor
-  if (mode === "EXTENSION") {
-    console.log("→ Trusted browser execution");
-
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      files: ["content/executor.js"]
-    });
-
-    console.log("Executor script injected");
+    sendResponse({ ok: true });
   }
 
-  // Stubs for later
-  if (mode === "PLAYWRIGHT") {
-    console.log("→ Playwright executor (stub)");
-  }
-
-  if (mode === "MANUAL") {
-    console.log("→ Manual / fallback (stub)");
-  }
+  return true;
 });

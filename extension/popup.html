@@ -1,4 +1,47 @@
-<button id="run">Run Agent</button>
-<div id="status"></div>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>AutoSupply Agent</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <div class="header">
+      <div class="title">AutoSupply</div>
+      <div class="status" id="status">Ready</div>
+    </div>
 
-<script src="popup.js"></script>
+    <div class="terminal" id="terminal">
+      <div class="welcome" id="welcome">
+        while (procurement_cycle) {<br>
+        &nbsp;&nbsp;scan_sheet();<br>
+        &nbsp;&nbsp;extract_inventory();<br>
+        &nbsp;&nbsp;compute_reorders();<br>
+        &nbsp;&nbsp;await_approval();<br>
+        }
+      </div>
+      <div id="messages"></div>
+    </div>
+
+    <div class="controls">
+      <button id="run-btn">Run Agent</button>
+
+      <div id="decision-area" style="display:none;">
+        <div id="quick-buttons">
+          <button id="btn-yes" class="yes">Yes</button>
+          <button id="btn-no" class="no">No</button>
+        </div>
+
+        <div id="chat-input">
+          <input id="user-input" placeholder="Type instructions / yes / no" />
+          <button id="send-btn">Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

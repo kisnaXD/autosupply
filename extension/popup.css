@@ -1,0 +1,106 @@
+* {
+  box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+body {
+  margin: 0;
+  background: #0b0b0e;
+  color: #d6d6db;
+  width: 380px;
+  height: 540px;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.header {
+  padding: 10px 12px;
+  border-bottom: 1px solid #1f1f28;
+  display: flex;
+  justify-content: space-between;
+}
+
+.status {
+  font-size: 11px;
+  padding: 2px 8px;
+  background: #14141c;
+  border-radius: 6px;
+}
+
+.terminal {
+  flex: 1;
+  padding: 10px 12px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.terminal::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.terminal {
+  scrollbar-width: none;
+}
+
+.terminal div {
+  font-size: 12px;
+  line-height: 1.55;
+  margin-bottom: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.controls {
+  border-top: 1px solid #1f1f28;
+  padding: 8px;
+}
+
+button {
+  width: 100%;
+  padding: 8px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+}
+
+button.yes {
+  background: #143d2b;
+  color: #7dffb3;
+  border: 1px solid #2aff9a;
+}
+
+button.no {
+  background: #3b1414;
+  color: #ff8a8a;
+  border: 1px solid #ff4d4d;
+  margin-top: 6px;
+}
+
+#decision-area {
+  margin-top: 6px;
+}
+
+#chat-input {
+  display: flex;
+  gap: 6px;
+}
+
+#chat-input input {
+  flex: 1;
+  background: #0f0f16;
+  border: 1px solid #262633;
+  color: #e6e6eb;
+  padding: 7px;
+  border-radius: 6px;
+}
+
+#chat-input button {
+  width: auto;
+  background: #1f1f28;
+  color: #cfcfd6;
+}

@@ -1,12 +1,19 @@
 {
   "manifest_version": 3,
   "name": "AutoSupply Agent v2",
-  "version": "0.1",
+  "version": "0.2.0",
+  "description": "Procurement automation prototype - inventory detection",
   "action": {
     "default_popup": "popup.html"
   },
-  "permissions": ["activeTab", "scripting", "storage"],
-  "host_permissions": ["*://*/*"],
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "*://*/*"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -15,9 +22,15 @@
     {
       "matches": [
         "*://docs.google.com/spreadsheets/*",
-        "*://docs.google.com/spreadsheets/d/*/pubhtml*"
-    ],
-      "js": ["content/executor.js"]
+        "*://docs.google.com/spreadsheets/d/*/pubhtml*",
+        "*://docs.google.com/spreadsheets/d/*/pub*"
+      ],
+      "js": [
+        "content/detectors.js",
+        "content/executor.js",
+        "content/detector-inventory.js"
+      ],
+      "run_at": "document_idle"
     }
   ]
 }
