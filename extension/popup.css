@@ -104,3 +104,23 @@ button.no {
   background: #1f1f28;
   color: #cfcfd6;
 }
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#reset-btn {
+  background: #3a1414;
+  color: #ff8a8a;
+  border: 1px solid #ff4d4d;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#reset-btn:hover {
+  background: #4a1a1a;
+}

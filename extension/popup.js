@@ -8,6 +8,7 @@ const quickButtons = document.getElementById('quick-buttons');
 const messagesEl = document.getElementById('messages');
 const statusEl = document.getElementById('status');
 const welcomeEl = document.getElementById('welcome');
+const resetBtn = document.getElementById('reset-btn');
 
 const LOG_KEY = 'AUTOSUPPLY_LOGS';
 const PHASE_KEY = 'AUTOSUPPLY_PHASE';
@@ -208,12 +209,30 @@ function openProductLinks() {
 
   if (items.length) {
     log(`Opening ${items.length} vendor tabs`);
-    chrome.runtime.sendMessage({ action: 'OPEN_PRODUCT_TABS', items });
+    chrome.runtime.sendMessage({ action: 'START_WEB_EXECUTION', items });
   }
 
   savePhase('IDLE');
   setStatus('Idle');
 }
+
+function hardResetPopup() {
+  chrome.storage.local.remove([LOG_KEY, PHASE_KEY], () => {
+    messagesEl.innerHTML = '';
+    welcomeEl.style.display = 'block';
+
+    phase = 'INIT';
+    decisionArea.style.display = 'none';
+    runBtn.style.display = 'block';
+
+    statusEl.textContent = 'Ready';
+  });
+}
+
+resetBtn.onclick = () => {
+  hardResetPopup();
+};
+
 
 sendBtn.onclick = () => {
   const t = userInput.value.trim();

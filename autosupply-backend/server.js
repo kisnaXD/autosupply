@@ -4,6 +4,11 @@ const Papa = require('papaparse');
 const playwright = require('playwright');
 const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));
 
+const PDFDocument = require('pdfkit');
+const nodemailer = require('nodemailer');
+const fs = require('fs');
+const path = require('path');
+
 const app = express();
 app.use(express.json());
 
@@ -42,6 +47,44 @@ const callGroq = async (messages, model) => {
   console.log('[GROQ] Response received (first 200 chars):', data.choices[0].message.content.substring(0, 200));
   return data.choices[0].message.content.trim();
 };
+
+const mailTransporter = nodemailer.createTransport({
+  host: 'smtp.gmail.com',
+  port: 587,
+  secure: false,
+  auth: {
+    user: process.env.MAIL_USER,
+    pass: process.env.MAIL_PASS
+  }
+});
+
+function generatePurchaseOrderPDF(approval) {
+  const dir = path.join(__dirname, 'tmp');
+  fs.mkdirSync(dir, { recursive: true });
+
+  const filePath = path.join(dir, `PO-${approval.sku}.pdf`);
+  const doc = new PDFDocument({ margin: 50 });
+  doc.pipe(fs.createWriteStream(filePath));
+
+  doc.fontSize(20).text('PURCHASE ORDER', { align: 'right' });
+  doc.moveDown();
+
+  doc.fontSize(10);
+  doc.text(`SKU: ${approval.sku}`);
+  doc.text(`Item: ${approval.name}`);
+  doc.text(`Quantity: ${approval.recommendedQty || 'N/A'}`);
+  doc.text(`Vendor Email: ${approval.emailTo}`);
+  doc.text(`Date: ${new Date().toLocaleDateString()}`);
+
+  doc.moveDown(2);
+  doc.fontSize(9).text(
+    'This is a system generated Purchase Order from AutoSupply.',
+    { align: 'center' }
+  );
+
+  doc.end();
+  return filePath;
+}
 
 app.post('/run-procurement', async (req, res) => {
   console.log('[REQUEST] /run-procurement received');
@@ -266,7 +309,8 @@ Return ONLY the full email body text (subject + body), no JSON, no extra text.
       orderType: 'EMAIL_PO',
       status: 'email_drafted',
       emailTo: item.vendorEmail,
-      emailBody: emailBody
+      emailBody: emailBody,
+      recommendedQty: item.recommendedQty
     });
   }
 
@@ -290,20 +334,39 @@ app.post('/send-email-po', async (req, res) => {
 
   console.log('[INFO] Received approvals for', approvals.length, 'EMAIL_PO items');
 
-  approvals.forEach(approval => {
-    const { sku, name, emailTo, emailBody } = approval;
+  for (const approval of approvals) {
+    const { sku, name, emailTo, emailBody, recommendedQty } = approval;
     if (!sku || !emailTo || !emailBody) {
       console.log('[WARN] Skipping invalid approval:', sku || 'unknown');
-      return;
+      continue;
     }
 
-    console.log(`[EMAIL_PO] Confirmed & queued for sending: ${name} (${sku}) to ${emailTo}`);
-    console.log('[EMAIL_BODY_PREVIEW]', emailBody.substring(0, 200) + '...');
-  });
+    const pdfPath = generatePurchaseOrderPDF({
+      sku,
+      name,
+      emailTo,
+      recommendedQty
+    });
+
+    await mailTransporter.sendMail({
+      from: `"AutoSupply" <${process.env.MAIL_USER}>`,
+      to: emailTo,
+      subject: `Purchase Order - ${sku}`,
+      text: emailBody,
+      attachments: [
+        {
+          filename: path.basename(pdfPath),
+          path: pdfPath
+        }
+      ]
+    });
+
+    console.log(`[EMAIL_PO] Sent PO for ${name} (${sku}) to ${emailTo}`);
+  }
 
   res.json({
     success: true,
-    message: 'Confirmed emails queued for sending (nodemailer stub)'
+    message: 'Purchase Order emails sent successfully'
   });
 });
 

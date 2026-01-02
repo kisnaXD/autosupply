@@ -1,0 +1,149 @@
+* {
+  box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+body {
+  margin: 0;
+  background: #0b0b0e;
+  color: #d6d6db;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  border-bottom: 1px solid #222;
+}
+
+.title {
+  font-weight: 600;
+}
+
+#reset-btn {
+  background: transparent;
+  color: #ff6b6b;
+  border: none;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.terminal {
+  flex: 1;
+  padding: 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.terminal::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.welcome {
+  opacity: 0.45;
+  margin-bottom: 10px;
+  line-height: 1.4;
+}
+
+#messages > div {
+  margin-bottom: 6px;
+  word-break: break-word;
+}
+
+.controls {
+  border-top: 1px solid #222;
+  padding: 8px;
+}
+
+#run-btn {
+  width: 100%;
+  background: #1f1f28;
+  color: #fff;
+  border: none;
+  padding: 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#decision-area {
+  display: none;
+  margin-top: 8px;
+}
+
+#quick-buttons button {
+  width: 100%;
+  padding: 7px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+}
+
+button.yes {
+  background: #143d2b;
+  color: #7dffb3;
+}
+
+button.no {
+  background: #3b1414;
+  color: #ff8a8a;
+}
+
+#chat-input {
+  display: flex;
+  gap: 6px;
+}
+
+#chat-input input {
+  flex: 1;
+  background: #12121a;
+  border: 1px solid #2a2a35;
+  color: #fff;
+  padding: 6px;
+  border-radius: 6px;
+}
+
+#chat-input button {
+  background: #1f1f28;
+  border: none;
+  color: #fff;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+th, td {
+  border: 1px solid #2a2a35;
+  padding: 4px 6px;
+  text-align: left;
+  word-break: break-word;
+}
+
+th {
+  background: #16161f;
+  color: #9fa8ff;
+}
+
+td {
+  background: #0f0f16;
+}

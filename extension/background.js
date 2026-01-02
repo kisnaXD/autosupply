@@ -1,93 +1,125 @@
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg?.action === 'OPEN_PRODUCT_TABS' && Array.isArray(msg.items)) {
-    chrome.windows.getCurrent({}, (win) => {
-      if (win?.id) {
-        chrome.windows.update(win.id, { focused: true });
-      }
+import { decideExecution } from "./agent/decision.js";
 
-      let firstTabId = null;
+let executionQueue = [];
+let currentIndex = 0;
 
-      msg.items.forEach((item, index) => {
-        const url = item.productLink || item.url;
-        if (typeof url === 'string' && url.startsWith('http')) {
-          chrome.tabs.create(
-            {
-              url,
-              active: index === 0
-            },
-            (tab) => {
-              if (index === 0 && tab?.id) {
-                firstTabId = tab.id;
-                chrome.tabs.update(tab.id, { active: true });
-              }
-            }
-          );
-        }
-      });
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+});
+
+chrome.runtime.onMessage.addListener(async (msg) => {
+  if (msg.action === "START_WEB_EXECUTION") {
+    executionQueue = msg.items || [];
+    currentIndex = 0;
+    runNextItem();
+    return;
+  }
+
+  if (msg.type === "EXECUTION_RESULT") {
+    handleExecutionResult(msg);
+    return;
+  }
+
+  if (msg.type === "USER_APPROVED") {
+    currentIndex++;
+    runNextItem();
+    return;
+  }
+
+  if (msg.type === "USER_REJECTED") {
+    currentIndex++;
+    runNextItem();
+    return;
+  }
+});
+
+async function runNextItem() {
+  if (currentIndex >= executionQueue.length) {
+    chrome.runtime.sendMessage({
+      type: "SIDE_PANEL_LOG",
+      payload: { text: "All Web Items Processed" }
+    });
+    return;
+  }
+
+  const item = executionQueue[currentIndex];
+
+  chrome.runtime.sendMessage({
+    type: "SIDE_PANEL_LOG",
+    payload: {
+      text: `Opening Vendor ${currentIndex + 1}/${executionQueue.length}`
+    }
+  });
+
+  const tab = await chrome.tabs.create({
+    url: item.productLink,
+    active: true
+  });
+
+  await waitForTabLoad(tab.id);
+  await runAgentOnTab(tab.id);
+}
+
+async function runAgentOnTab(tabId) {
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ["content/detectors.js"]
+  });
+
+  const [{ result: constraints }] =
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => window.detectConstraints()
     });
 
-    sendResponse({ ok: true });
+  const mode = decideExecution(constraints);
+
+  chrome.runtime.sendMessage({
+    type: "SIDE_PANEL_LOG",
+    payload: { text: `Execution Mode: ${mode}` }
+  });
+
+  if (mode === "EXTENSION") {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ["content/executor.js"]
+    });
   }
 
-  return true;
-});
-
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg.type !== "EXECUTION_RESULT") return;
-
-  console.log("Executor outcome:", msg);
-
-  switch (msg.outcome) {
-
-    case "SUCCESS":
-      console.log("→ Task complete (no escalation needed)");
-      // (Later: show user summary panel)
-      break;
-
-    case "NO_UI_CHANGE":
-      console.log("→ Switching to MANUAL mode (ambiguous result)");
-      // (Later: surface UI prompt — “Review / Retry via Playwright?”)
-      break;
-
-    case "LOGIN_REQUIRED":
-    case "BLOCKED":
-      console.log("→ Delegating to Playwright executor (stub)");
-      // (Step‑3: launch Playwright bridge here)
-      break;
+  if (mode === "PLAYWRIGHT" || mode === "MANUAL") {
+    chrome.runtime.sendMessage({
+      type: "SIDE_PANEL_DECISION_REQUIRED",
+      payload: { reason: mode }
+    });
   }
-});
-chrome.runtime.onMessage.addListener(async (msg, sender) => {
-  if (msg.type !== "EXECUTION_RESULT") return;
-
-  let tabId = sender?.tab?.id;
-
-if (!tabId) {
-  const [tab] = await chrome.tabs.query({
-    active: true,
-    currentWindow: true
-  });
-  tabId = tab?.id;
 }
 
-if (!tabId) {
-  console.warn("No tabId available for summary panel injection");
-  return;
+function handleExecutionResult(msg) {
+  chrome.runtime.sendMessage({
+    type: "SIDE_PANEL_LOG",
+    payload: { text: `Result: ${msg.outcome}` }
+  });
+
+  if (msg.outcome === "SUCCESS") {
+    currentIndex++;
+    runNextItem();
+    return;
+  }
+
+  chrome.runtime.sendMessage({
+    type: "SIDE_PANEL_DECISION_REQUIRED",
+    payload: { outcome: msg.outcome }
+  });
 }
 
-  // inject UI script if not already present
-  await chrome.scripting.executeScript({
-    target: { tabId },
-    files: ["content/summaryPanel.js"]
+function waitForTabLoad(tabId) {
+  return new Promise(resolve => {
+    const listener = (id, info) => {
+      if (id === tabId && info.status === "complete") {
+        chrome.tabs.onUpdated.removeListener(listener);
+        resolve();
+      }
+    };
+    chrome.tabs.onUpdated.addListener(listener);
   });
-
-  // call renderPanel() inside the page
-  await chrome.scripting.executeScript({
-    target: { tabId },
-    func: (data) => {
-      window.AutoSupplyUI?.renderPanel(data);
-    },
-    args: [msg]
-  });
-
-  console.log("Summary panel displayed:", msg);
-});
+}

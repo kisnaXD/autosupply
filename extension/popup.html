@@ -10,10 +10,13 @@
   <div class="app">
     <div class="header">
       <div class="title">AutoSupply</div>
-      <div class="status" id="status">Ready</div>
+      <div class="header-actions">
+        <button id="reset-btn">Reset</button>
+        <div class="status" id="status">Ready</div>
+      </div>
     </div>
 
-    <div class="terminal" id="terminal">
+    <div class="terminal">
       <div class="welcome" id="welcome">
         while (procurement_cycle) {<br>
         &nbsp;&nbsp;scan_sheet();<br>
@@ -30,12 +33,12 @@
 
       <div id="decision-area" style="display:none;">
         <div id="quick-buttons">
-          <button id="btn-yes" class="yes">Yes</button>
-          <button id="btn-no" class="no">No</button>
+          <button id="btn-yes" class="yes">YES</button>
+          <button id="btn-no" class="no">NO</button>
         </div>
 
         <div id="chat-input">
-          <input id="user-input" placeholder="Type instructions / yes / no" />
+          <input id="user-input" placeholder="Type instructions / notes…" />
           <button id="send-btn">Send</button>
         </div>
       </div>

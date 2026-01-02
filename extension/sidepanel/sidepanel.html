@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>AutoSupply</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="header">
+      <div class="title">AutoSupply</div>
+      <button id="reset-btn">Reset</button>
+    </div>
+
+    <div class="terminal">
+      <div class="welcome" id="welcome">
+        while (inventory_needs_replenishment) {<br>
+        &nbsp;&nbsp;scan_sheet();<br>
+        &nbsp;&nbsp;analyze_stock();<br>
+        &nbsp;&nbsp;queue_orders();<br>
+        &nbsp;&nbsp;execute_procurement();<br>
+        }
+      </div>
+      <div id="messages"></div>
+    </div>
+
+    <div class="controls">
+      <button id="run-btn">Run Agent</button>
+
+      <div id="decision-area">
+        <div id="quick-buttons">
+          <button id="btn-yes" class="yes">YES</button>
+          <button id="btn-no" class="no">NO</button>
+        </div>
+
+        <div id="chat-input">
+          <input id="user-input" placeholder="Type here…" />
+          <button id="send-btn">Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>
