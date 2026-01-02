@@ -31,3 +31,63 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   return true;
 });
+
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg.type !== "EXECUTION_RESULT") return;
+
+  console.log("Executor outcome:", msg);
+
+  switch (msg.outcome) {
+
+    case "SUCCESS":
+      console.log("→ Task complete (no escalation needed)");
+      // (Later: show user summary panel)
+      break;
+
+    case "NO_UI_CHANGE":
+      console.log("→ Switching to MANUAL mode (ambiguous result)");
+      // (Later: surface UI prompt — “Review / Retry via Playwright?”)
+      break;
+
+    case "LOGIN_REQUIRED":
+    case "BLOCKED":
+      console.log("→ Delegating to Playwright executor (stub)");
+      // (Step‑3: launch Playwright bridge here)
+      break;
+  }
+});
+chrome.runtime.onMessage.addListener(async (msg, sender) => {
+  if (msg.type !== "EXECUTION_RESULT") return;
+
+  let tabId = sender?.tab?.id;
+
+if (!tabId) {
+  const [tab] = await chrome.tabs.query({
+    active: true,
+    currentWindow: true
+  });
+  tabId = tab?.id;
+}
+
+if (!tabId) {
+  console.warn("No tabId available for summary panel injection");
+  return;
+}
+
+  // inject UI script if not already present
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ["content/summaryPanel.js"]
+  });
+
+  // call renderPanel() inside the page
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    func: (data) => {
+      window.AutoSupplyUI?.renderPanel(data);
+    },
+    args: [msg]
+  });
+
+  console.log("Summary panel displayed:", msg);
+});
