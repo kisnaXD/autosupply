@@ -23,7 +23,61 @@
   const getButtonState = el =>
     el?.innerText?.toLowerCase().trim();
 
-  // ---------- Collect + rank buttons ----------
+  const sendOutcome = payload => {
+    try {
+      chrome.runtime?.sendMessage({
+        type: "EXECUTION_RESULT",
+        source: "EXECUTOR",
+        ...payload
+      });
+    } catch (_) {}
+  };
+
+  // ---------- Detect whether valid action buttons exist ----------
+
+  const hasActionButtons = !!document.querySelector(
+    "button[id*='add'], button[id*='buy'], button[name*='add'], \
+     [id*='add-to-cart'], [id*='buy-now'], \
+     button span, a span"
+  );
+
+  // ---------- Detect REAL blocking login walls ----------
+
+  const loginOverlay = document.querySelector(
+    "form[action*='login'], form[action*='signin'], \
+     [class*='login'], [id*='login'], \
+     [class*='signin'], [id*='signin']"
+  );
+
+  const overlayCoversPage =
+    loginOverlay &&
+    (() => {
+      const r = loginOverlay.getBoundingClientRect();
+      return r.height > window.innerHeight * 0.6;
+    })();
+
+  // 🔹 Only classify as LOGIN_REQUIRED if the page is *actually blocked*
+  if (!hasActionButtons && overlayCoversPage) {
+    console.log("Outcome: LOGIN_REQUIRED (blocking login wall)");
+    sendOutcome({ outcome: "LOGIN_REQUIRED" });
+    return;
+  }
+
+  // ---------- Bot / Cloudflare detection ----------
+
+  const pageText = document.body.innerText.toLowerCase();
+
+  if (
+    pageText.includes("verify you are human") ||
+    pageText.includes("checking your browser") ||
+    document.querySelector("iframe[src*='challenges.cloudflare.com']")
+  ) {
+    console.log("Outcome: BLOCKED (bot protection)");
+    sendOutcome({ outcome: "BLOCKED" });
+    return;
+  }
+
+  // ---------- Collect + rank candidate buttons ----------
 
   const buttons = [
     ...document.querySelectorAll(
@@ -38,12 +92,12 @@
       const text = el.innerText?.toLowerCase().trim() ?? "";
       let score = 0;
 
-      // Strong explicit selectors
+      // Strong selectors
       if (el.id?.includes("add-to-cart")) score += 6;
       if (el.id?.includes("buy-now")) score += 6;
       if (el.name?.includes("add")) score += 2;
 
-      // Keyword scoring
+      // Text scoring
       if (text.includes("add to cart")) score += 5;
       else if (text.includes("add")) score += 2;
 
@@ -76,6 +130,7 @@
 
   if (!top) {
     console.log("No valid action candidates — exiting");
+    sendOutcome({ outcome: "NO_UI_CHANGE", reason: "no_candidates" });
     return;
   }
 
@@ -89,7 +144,7 @@
     url: location.href
   };
 
-  // ---------- Safe single click attempt ----------
+  // ---------- Safe single click ----------
 
   try {
     top.el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -97,10 +152,11 @@
     console.log("Try‑click executed");
   } catch (e) {
     console.warn("Click failed safely:", e);
+    sendOutcome({ outcome: "NO_UI_CHANGE", reason: "click_error" });
     return;
   }
 
-  // ---------- Verify outcome (no retries / no spam) ----------
+  // ---------- Verify outcome (multi‑signal) ----------
 
   setTimeout(() => {
 
@@ -121,18 +177,28 @@
 
     console.log("Post‑state signals:", signals);
 
-    if (
+    const success =
       signals.cartBadgeChanged ||
       signals.buttonChanged ||
       signals.urlChanged ||
-      signals.minicartOpened
-    ) {
-      console.log("Result: 🎉 Action succeeded", {
-        stateBefore,
-        stateAfter
+      signals.minicartOpened;
+
+    if (success) {
+      console.log("Result: 🎉 Action succeeded");
+      sendOutcome({
+        outcome: "SUCCESS",
+        signals,
+        button: top.text,
+        mode: "EXTENSION"
       });
     } else {
-      console.log("Result: ⚠️ Action clicked but no obvious UI change");
+      console.log("Result: ⚠️ No meaningful UI change — fallback recommended");
+      sendOutcome({
+        outcome: "NO_UI_CHANGE",
+        signals,
+        button: top.text,
+        mode: "EXTENSION"
+      });
     }
 
   }, 2000);
