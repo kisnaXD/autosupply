@@ -1,5 +1,10 @@
 import { decideExecution } from "./agent/decision.js";
 
+// remember last execution attempt (for escalation context)
+let lastExecutionContext = null;
+
+/* ---------------- RUN AGENT (extension executor) ---------------- */
+
 chrome.runtime.onMessage.addListener(async (msg) => {
   if (msg.type !== "RUN_AGENT") return;
 
@@ -8,13 +13,13 @@ chrome.runtime.onMessage.addListener(async (msg) => {
     currentWindow: true
   });
 
-  // Inject detectors
+  // inject detectors
   await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     files: ["content/detectors.js"]
   });
 
-  // Run detector
+  // run detector inside page
   const [{ result: constraints }] =
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
@@ -23,11 +28,9 @@ chrome.runtime.onMessage.addListener(async (msg) => {
 
   console.log("Constraints detected:", constraints);
 
-  // ⭐ Decide execution mode
   const mode = decideExecution(constraints);
   console.log("Execution mode:", mode);
 
-  // ⭐ EXTENSION path → inject executor
   if (mode === "EXTENSION") {
     console.log("→ Trusted browser execution");
 
@@ -39,7 +42,6 @@ chrome.runtime.onMessage.addListener(async (msg) => {
     console.log("Executor script injected");
   }
 
-  // Stubs for later
   if (mode === "PLAYWRIGHT") {
     console.log("→ Playwright executor (stub)");
   }
@@ -49,62 +51,112 @@ chrome.runtime.onMessage.addListener(async (msg) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((msg, sender) => {
+
+/* ---------------- EXECUTION RESULT → SUMMARY PANEL ---------------- */
+
+chrome.runtime.onMessage.addListener(async (msg, sender) => {
   if (msg.type !== "EXECUTION_RESULT") return;
 
   console.log("Executor outcome:", msg);
 
-  switch (msg.outcome) {
-
-    case "SUCCESS":
-      console.log("→ Task complete (no escalation needed)");
-      // (Later: show user summary panel)
-      break;
-
-    case "NO_UI_CHANGE":
-      console.log("→ Switching to MANUAL mode (ambiguous result)");
-      // (Later: surface UI prompt — “Review / Retry via Playwright?”)
-      break;
-
-    case "LOGIN_REQUIRED":
-    case "BLOCKED":
-      console.log("→ Delegating to Playwright executor (stub)");
-      // (Step‑3: launch Playwright bridge here)
-      break;
-  }
-});
-chrome.runtime.onMessage.addListener(async (msg, sender) => {
-  if (msg.type !== "EXECUTION_RESULT") return;
+  // persist context for escalation
+  lastExecutionContext = {
+    outcome: msg.outcome,
+    signals: msg.signals,
+    button: msg.button,
+    mode: msg.mode,
+    tabId: sender?.tab?.id
+  };
 
   let tabId = sender?.tab?.id;
 
-if (!tabId) {
-  const [tab] = await chrome.tabs.query({
-    active: true,
-    currentWindow: true
-  });
-  tabId = tab?.id;
-}
+  if (!tabId) {
+    const [tab] = await chrome.tabs.query({
+      active: true,
+      currentWindow: true
+    });
+    tabId = tab?.id;
+  }
 
-if (!tabId) {
-  console.warn("No tabId available for summary panel injection");
-  return;
-}
+  if (!tabId) {
+    console.warn("No tabId available for summary panel injection");
+    return;
+  }
 
-  // inject UI script if not already present
+  // inject UI script
   await chrome.scripting.executeScript({
     target: { tabId },
     files: ["content/summaryPanel.js"]
   });
 
-  // call renderPanel() inside the page
+  // render panel
   await chrome.scripting.executeScript({
     target: { tabId },
-    func: (data) => {
-      window.AutoSupplyUI?.renderPanel(data);
-    },
+    func: (data) => window.AutoSupplyUI?.renderPanel(data),
     args: [msg]
   });
 
-  console.log("Summary panel displayed:", msg);
+  console.log("Summary panel displayed");
+});
+
+
+/* ---------------- USER CLICKED → ESCALATE ---------------- */
+
+chrome.runtime.onMessage.addListener(async (msg) => {
+  if (msg.type !== "USER_REQUEST_ESCALATION") return;
+
+  console.log("User requested escalation", lastExecutionContext);
+
+  const [tab] = await chrome.tabs.query({
+    active: true,
+    currentWindow: true
+  });
+
+  if (!tab?.id || !tab?.url) {
+    console.warn("No active tab — cannot escalate");
+    return;
+  }
+
+  // show “Escalating…” state immediately
+  await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: () => {
+      window.AutoSupplyUI?.renderPanel({
+        outcome: "ESCALATING",
+        mode: "PLAYWRIGHT",
+        button: "add to cart"
+      });
+    }
+  });
+
+  // ⭐ send job to local Express Playwright runner
+  let result;
+
+  try {
+    result = await fetch("http://localhost:5050/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: tab.url,
+        intent: "add_to_cart",
+        lastExecution: lastExecutionContext
+      })
+    }).then(r => r.json());
+  } catch (err) {
+    console.warn("Playwright escalation failed:", err);
+    result = {
+      outcome: "STILL_BLOCKED",
+      mode: "PLAYWRIGHT",
+      error: "runner_unreachable"
+    };
+  }
+
+  console.log("Playwright result:", result);
+
+  // show final result in panel
+  await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: (data) => window.AutoSupplyUI?.renderPanel(data),
+    args: [result]
+  });
 });
