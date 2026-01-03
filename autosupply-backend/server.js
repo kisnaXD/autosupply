@@ -323,6 +323,42 @@ Return ONLY the full email body text (subject + body), no JSON, no extra text.
   });
 });
 
+app.post('/inventory-chat', async (req, res) => {
+  const { question, inventory } = req.body;
+
+  if (!question || !Array.isArray(inventory)) {
+    return res.status(400).json({ success: false });
+  }
+
+  const systemPrompt = `
+You are an inventory assistant.
+
+You MUST obey all rules:
+- You may ONLY answer questions using the provided inventory data.
+- You MUST NOT use outside knowledge.
+- If the answer cannot be derived strictly from inventory, respond with:
+  "I can only answer questions related to the current inventory."
+
+Inventory data:
+${JSON.stringify(inventory, null, 2)}
+`.trim();
+
+  try {
+    const answer = await callGroq(
+      [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: question }
+      ],
+      MODEL_REASONING
+    );
+
+    res.json({ success: true, answer });
+  } catch (e) {
+    res.status(500).json({ success: false });
+  }
+});
+
+
 app.post('/send-email-po', async (req, res) => {
   console.log('[REQUEST] /send-email-po received');
   const { approvals } = req.body;
