@@ -16,10 +16,29 @@ let lastRecommendations = null;
 let pendingEmailPoItems = [];
 let approvedEmailPoItems = [];
 let currentEmailIndex = 0;
+let fullInventory = null;
 
-function log(text) {
+function setDecisionLabels(mode) {
+  if (mode === "ESCALATION") {
+    btnYes.textContent = "Escalate";
+    btnNo.textContent = "Dismiss";
+  } else {
+    btnYes.textContent = "Yes";
+    btnNo.textContent = "No";
+  }
+}
+
+
+function log(text, status = "success", sender = "system") {
   const div = document.createElement("div");
-  div.textContent = `> ${text}`;
+  div.textContent = sender === "user" ? `${text}` : `> ${text}`;
+
+  if (sender === "user") {
+    div.className = "log-user";
+  } else {
+    div.className = status === "error" ? "log-error" : "log-success";
+  }
+
   messagesEl.appendChild(div);
   messagesEl.scrollTop = messagesEl.scrollHeight;
 
@@ -29,6 +48,7 @@ function log(text) {
     chrome.storage.local.set({ [LOG_KEY]: logs.slice(-10) });
   });
 }
+
 
 function logHTML(html) {
   const div = document.createElement("div");
@@ -68,6 +88,7 @@ function renderTable(recs) {
 
 function render() {
   runBtn.style.display = phase === "INIT" ? "block" : "none";
+
   decisionArea.style.display =
     phase === "GLOBAL" || phase === "EMAIL" || phase === "DECISION" || phase === "IDLE"
       ? "block"
@@ -75,7 +96,14 @@ function render() {
 
   btnYes.style.display = phase === "IDLE" ? "none" : "block";
   btnNo.style.display = phase === "IDLE" ? "none" : "block";
+
+  if (phase === "DECISION") {
+    setDecisionLabels("ESCALATION");
+  } else {
+    setDecisionLabels("NORMAL");
+  }
 }
+
 
 function savePhase(p) {
   phase = p;
@@ -98,6 +126,7 @@ function restore() {
 runBtn.onclick = async () => {
   welcomeEl.style.display = "none";
   log("Detecting Google Sheet");
+  
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab.url.includes("docs.google.com/spreadsheets")) {
@@ -115,6 +144,7 @@ runBtn.onclick = async () => {
 
   const data = await res.json();
   lastRecommendations = data.recommendations;
+  fullInventory = data.inventory;
 
   log("Analysis Complete");
   logHTML(renderTable(lastRecommendations.recommendations));
@@ -124,7 +154,7 @@ runBtn.onclick = async () => {
 
 btnYes.onclick = async () => {
   if (phase === "GLOBAL") {
-    log("Reorders Approved");
+    log("Reorders approved");
 
     const res = await fetch("http://localhost:3001/execute-reorders", {
       method: "POST",
@@ -138,7 +168,7 @@ btnYes.onclick = async () => {
     currentEmailIndex = 0;
 
     if (pendingEmailPoItems.length) {
-      log("Email Purchase Orders Detected");
+      log("Email purchase orders detected");
       savePhase("EMAIL");
       showNextEmail();
     } else {
@@ -153,7 +183,7 @@ btnYes.onclick = async () => {
   }
 
   else if (phase === "DECISION") {
-    log("Proceeding With Next Item");
+    log("Escalation approved");
     chrome.runtime.sendMessage({ type: "USER_APPROVED" });
     savePhase("IDLE");
   }
@@ -161,7 +191,7 @@ btnYes.onclick = async () => {
 
 btnNo.onclick = () => {
   if (phase === "GLOBAL") {
-    log("Reorder Cancelled");
+    log("Reorder cancelled", "error");
     savePhase("IDLE");
   }
 
@@ -171,7 +201,7 @@ btnNo.onclick = () => {
   }
 
   else if (phase === "DECISION") {
-    log("Skipping Item");
+    log("Dismissed execution issue", "error");
     chrome.runtime.sendMessage({ type: "USER_REJECTED" });
     savePhase("IDLE");
   }
@@ -214,11 +244,37 @@ function startWebExecution() {
   savePhase("IDLE");
 }
 
-sendBtn.onclick = () => {
-  if (!userInput.value.trim()) return;
-  log(userInput.value);
+sendBtn.onclick = async () => {
+  const question = userInput.value.trim();
+  if (!question) return;
+
+  log(question, "success", "user");
   userInput.value = "";
+
+  if (phase !== "IDLE" || !fullInventory) return;
+
+  log("Analyzing inventory…");
+
+  const res = await fetch("http://localhost:3001/inventory-chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      question,
+      inventory: fullInventory
+    })
+  });
+
+  const data = await res.json();
+
+  if (!data.success) {
+    log("Failed to answer inventory question", "error");
+    return;
+  }
+
+  log(data.answer);
 };
+
+
 
 resetBtn.onclick = () => {
   chrome.storage.local.clear();

@@ -147,3 +147,29 @@ th {
 td {
   background: #0f0f16;
 }
+
+.welcome {
+  font-size: 16px;
+  color: #ffffff;
+}
+
+.log-user {
+  color: #4c8bf5;
+  text-align: right;
+}
+
+.log-user::after {
+  content: " <";
+}
+
+.log-user::before {
+  content: "";
+}
+
+.log-success {
+  color: #7dffb3;
+}
+
+.log-error {
+  color: #ff8a8a;
+}
