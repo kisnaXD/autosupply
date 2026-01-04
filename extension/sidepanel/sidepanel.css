@@ -57,7 +57,7 @@ body {
   line-height: 1.4;
 }
 
-#messages > div {
+#messages>div {
   margin-bottom: 6px;
   word-break: break-word;
 }
@@ -75,6 +75,22 @@ body {
   padding: 8px;
   border-radius: 6px;
   cursor: pointer;
+}
+
+#resume-btn {
+  width: 100%;
+  background: linear-gradient(135deg, #1a3a5c, #143d2b);
+  color: #7dffb3;
+  border: none;
+  padding: 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  margin-top: 6px;
+  font-weight: 500;
+}
+
+#resume-btn:hover {
+  background: linear-gradient(135deg, #1f4570, #1a5038);
 }
 
 #decision-area {
@@ -132,7 +148,8 @@ table {
   font-size: 12px;
 }
 
-th, td {
+th,
+td {
   border: 1px solid #2a2a35;
   padding: 4px 6px;
   text-align: left;
@@ -172,4 +189,151 @@ td {
 
 .log-error {
   color: #ff8a8a;
+}
+
+/* ========== New Message Animation ========== */
+@keyframes fadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+#messages>div {
+  animation: fadeSlideIn 0.3s ease-out;
+}
+
+/* Smooth scroll behavior */
+.terminal {
+  scroll-behavior: smooth;
+}
+
+/* ========== Agent Options Table ========== */
+.agent-options-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 11px;
+}
+
+.agent-options-table th {
+  background: #1a1a2e;
+  color: #9fa8ff;
+  padding: 8px 6px;
+  text-align: left;
+  border-bottom: 2px solid #3a3a5a;
+}
+
+.agent-options-table td {
+  padding: 8px 6px;
+  background: #0f0f16;
+  border-bottom: 1px solid #2a2a35;
+}
+
+.agent-options-table tr:hover td {
+  background: #16161f;
+}
+
+.agent-options-table .price {
+  color: #7dffb3;
+  font-weight: 600;
+}
+
+.agent-options-table .in-stock {
+  color: #7dffb3;
+}
+
+.agent-options-table .low-stock {
+  color: #ffcc00;
+}
+
+.agent-options-table .out-of-stock {
+  color: #ff8a8a;
+}
+
+.proceed-btn {
+  background: #143d2b;
+  color: #7dffb3;
+  border: none;
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 10px;
+  transition: background 0.2s;
+}
+
+.proceed-btn:hover {
+  background: #1a5038;
+}
+
+/* ========== Agent Action Buttons ========== */
+.agent-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.agent-btn {
+  flex: 1;
+  padding: 10px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.2s;
+}
+
+.agent-btn.handle-it {
+  background: #2a2a35;
+  color: #d6d6db;
+}
+
+.agent-btn.handle-it:hover {
+  background: #3a3a45;
+}
+
+.agent-btn.figure-out {
+  background: linear-gradient(135deg, #1a3a5c, #143d2b);
+  color: #7dffb3;
+}
+
+.agent-btn.figure-out:hover {
+  background: linear-gradient(135deg, #1f4570, #1a5038);
+}
+
+/* ========== Agent Status Indicator ========== */
+.agent-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  background: #12121a;
+  border-radius: 6px;
+  margin: 8px 0;
+}
+
+.agent-status .spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #2a2a35;
+  border-top-color: #7dffb3;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.agent-status .status-text {
+  color: #9fa8ff;
+  font-size: 12px;
 }

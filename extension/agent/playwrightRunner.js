@@ -2,6 +2,8 @@ import { chromium } from "playwright";
 
 export async function runPlaywrightFallback(job) {
   const { url, intent = "add_to_cart" } = job;
+  const TARGET_QTY = job.recommendedQty ?? 1;
+
 
   console.log("Playwright escalation started:", job);
 
@@ -90,10 +92,74 @@ export async function runPlaywrightFallback(job) {
     // Pre‑state snapshot
     const stateBefore = await snapshotSignals(page);
 
-    // Perform single safe click
+    // ---------- Handle quantity selection ----------
+    const quantitySet = await page.evaluate((targetQty) => {
+      // Look for quantity input fields
+      const quantityInputs = [
+        ...document.querySelectorAll(
+          "input[type='number'], input[name*='quantity'], input[id*='quantity'], input[name*='qty'], input[id*='qty']"
+        )
+      ].filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom > 0;
+      });
+
+      if (quantityInputs.length > 0) {
+        const input = quantityInputs[0];
+        input.value = targetQty;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        console.log(`Set quantity input to ${targetQty}`);
+        return true;
+      }
+
+      // Look for quantity select dropdowns
+      const quantitySelects = [
+        ...document.querySelectorAll(
+          "select[name*='quantity'], select[id*='quantity'], select[name*='qty'], select[id*='qty']"
+        )
+      ].filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom > 0;
+      });
+
+      if (quantitySelects.length > 0) {
+        const select = quantitySelects[0];
+        const options = [...select.options];
+        const matchingOption = options.find(opt =>
+          opt.value == targetQty || opt.text.includes(targetQty.toString())
+        );
+
+        if (matchingOption) {
+          select.value = matchingOption.value;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          console.log(`Selected quantity option: ${matchingOption.text}`);
+          return true;
+        }
+      }
+
+      return false;
+    }, TARGET_QTY);
+
+    console.log(`Quantity selector ${quantitySet ? 'found and set' : 'not found'}`);
+
+    // Perform click (single if quantity set, multiple if not)
     const button = await page.locator(`xpath=${candidate.xpath}`);
     await button.scrollIntoViewIfNeeded();
-    await button.click({ timeout: 5000 });
+
+    if (quantitySet) {
+      // Single click when quantity was set via selector
+      await button.click({ timeout: 5000 });
+      console.log(`Single click executed (quantity set to ${TARGET_QTY} via selector)`);
+    } else {
+      // Multiple clicks when no quantity selector
+      console.log(`Clicking ${TARGET_QTY} times...`);
+      for (let i = 0; i < TARGET_QTY; i++) {
+        await button.click({ timeout: 5000 });
+        await page.waitForTimeout(100);
+        console.log(`Click ${i + 1}/${TARGET_QTY}`);
+      }
+    }
 
     console.log("Click executed — waiting for signals…");
 
@@ -111,6 +177,50 @@ export async function runPlaywrightFallback(job) {
       signals.minicartOpened
     ) {
       outcome = "SUCCESS";
+
+      // ---------- Auto-redirect to cart after success ----------
+      console.log("Attempting to redirect to cart...");
+
+      try {
+        await page.waitForTimeout(1500); // Wait for cart update
+
+        // Try to find and click cart link
+        const cartNavigated = await page.evaluate(() => {
+          // Look for cart buttons/links
+          const cartSelectors = [
+            "a[href*='/cart']",
+            "a[href*='/shopping-cart']",
+            "a[href*='/checkout']",
+            "[id*='cart-link']",
+            "[class*='cart-link']",
+            "a[aria-label*='cart' i]",
+            "button[aria-label*='cart' i]"
+          ];
+
+          for (const selector of cartSelectors) {
+            const cartLink = document.querySelector(selector);
+            if (cartLink && cartLink.offsetParent !== null) {
+              console.log('Found cart link, clicking:', cartLink);
+              cartLink.click();
+              return true;
+            }
+          }
+
+          // No URL fallback - only click cart buttons
+          console.warn('Could not find cart button/link on page - skipping cart navigation');
+          return false;
+        });
+
+        if (cartNavigated) {
+          console.log("Successfully initiated cart navigation");
+          await page.waitForTimeout(1000); // Wait for navigation to start
+        } else {
+          console.warn("Could not find cart link");
+        }
+      } catch (err) {
+        console.warn("Cart navigation failed:", err);
+      }
+
     } else {
       outcome = "NO_CHANGE";
     }
@@ -118,7 +228,8 @@ export async function runPlaywrightFallback(job) {
     return {
       outcome,
       mode: "PLAYWRIGHT",
-      signals
+      signals,
+      quantity: TARGET_QTY
     };
   } catch (err) {
     console.warn("Playwright escalation error:", err);
