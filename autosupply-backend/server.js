@@ -2,7 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const Papa = require('papaparse');
 const playwright = require('playwright');
-const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));
+const fetch = (...args) => import('node-fetch').then(({ default: fetch }) => fetch(...args));
 
 const PDFDocument = require('pdfkit');
 const nodemailer = require('nodemailer');
@@ -46,6 +46,21 @@ const callGroq = async (messages, model) => {
 
   console.log('[GROQ] Response received (first 200 chars):', data.choices[0].message.content.substring(0, 200));
   return data.choices[0].message.content.trim();
+};
+
+// Helper to clean JSON from markdown code blocks
+const cleanJsonResponse = (text) => {
+  let cleaned = text.trim();
+
+  // Remove markdown code blocks (```json ... ``` or ``` ... ```)
+  if (cleaned.startsWith('```')) {
+    // Remove opening ``` (with optional language specifier)
+    cleaned = cleaned.replace(/^```(?:json)?\s*\n?/, '');
+    // Remove closing ```
+    cleaned = cleaned.replace(/\n?```\s*$/, '');
+  }
+
+  return cleaned.trim();
 };
 
 const mailTransporter = nodemailer.createTransport({
@@ -404,6 +419,164 @@ app.post('/send-email-po', async (req, res) => {
     success: true,
     message: 'Purchase Order emails sent successfully'
   });
+});
+
+// ========== AGENT ENDPOINTS ==========
+
+// Generate search queries for an item
+app.post('/agent-search', async (req, res) => {
+  console.log('[REQUEST] /agent-search received');
+  const { itemName, sku, quantity, category } = req.body;
+
+  if (!itemName) {
+    return res.status(400).json({ success: false, error: 'Missing itemName' });
+  }
+
+  const prompt = `
+You are a shopping assistant. Generate 3 optimal search queries to find this product for purchase online.
+
+Item: ${itemName}
+SKU: ${sku || 'N/A'}
+Quantity needed: ${quantity || 1}
+Category hint: ${category || 'general'}
+
+Rules:
+1. Output ONLY valid JSON array of search query strings
+2. First query should be most specific (include SKU if available)
+3. Second query should be product name + "buy online"
+4. Third query should be a broader search
+5. Do NOT limit to specific stores - the search will find appropriate retailers
+
+Example output:
+["specific product name SKU123 buy", "product name buy online best price", "product category type purchase"]
+
+Output ONLY the JSON array, nothing else:
+`.trim();
+
+  try {
+    const result = await callGroq([{ role: 'user', content: prompt }], MODEL_EXTRACTION);
+    const queries = JSON.parse(cleanJsonResponse(result));
+
+    console.log('[SUCCESS] Generated search queries:', queries);
+    res.json({ success: true, queries });
+  } catch (e) {
+    console.error('[ERROR] /agent-search failed:', e);
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+// Analyze search results and extract product options
+app.post('/agent-analyze', async (req, res) => {
+  console.log('[REQUEST] /agent-analyze received');
+  const { searchResults, itemName, quantity } = req.body;
+
+  if (!searchResults || !itemName) {
+    return res.status(400).json({ success: false, error: 'Missing searchResults or itemName' });
+  }
+
+  const prompt = `
+You are a shopping assistant analyzing search results to find the best product matches.
+
+Looking for: ${itemName}
+Quantity needed: ${quantity || 1}
+
+Search results to analyze:
+${JSON.stringify(searchResults.slice(0, 10), null, 2)}
+
+Rules:
+1. Output ONLY valid JSON
+2. Select up to 5 best matching products that are likely buyable online
+3. Prioritize well-known e-commerce sites (Amazon, Walmart, eBay, Target, Home Depot, Best Buy, Grainger, Uline, etc.)
+4. Extract or estimate price if visible in snippet
+5. Assign confidence score 0-100 based on how well it matches the search
+
+Output format:
+{
+  "options": [
+    {
+      "title": "Product title",
+      "site": "Retailer name",
+      "url": "full URL",
+      "price": "$XX.XX or null if unknown",
+      "inStock": "yes" | "likely" | "unknown",
+      "confidence": 85
+    }
+  ]
+}
+
+Output ONLY the JSON, nothing else:
+`.trim();
+
+  try {
+    const result = await callGroq([{ role: 'user', content: prompt }], MODEL_REASONING);
+    const analysis = JSON.parse(cleanJsonResponse(result));
+
+    console.log('[SUCCESS] Analyzed options:', analysis.options?.length || 0);
+    res.json({ success: true, ...analysis });
+  } catch (e) {
+    console.error('[ERROR] /agent-analyze failed:', e);
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+// Decide next action on a product page
+app.post('/agent-decide', async (req, res) => {
+  console.log('[REQUEST] /agent-decide received');
+  const { pageContent, targetQty, currentUrl, itemName } = req.body;
+
+  if (!pageContent) {
+    return res.status(400).json({ success: false, error: 'Missing pageContent' });
+  }
+
+  const prompt = `
+You are a web automation assistant. Analyze this page and decide the next action to add a product to cart.
+
+Target item: ${itemName || 'as shown on page'}
+Target quantity: ${targetQty || 1}
+Current URL: ${currentUrl || 'unknown'}
+
+Page content (truncated):
+${pageContent.substring(0, 4000)}
+
+Analyze and decide the NEXT action. Choose from:
+- SET_QTY: Set quantity input (provide selector and value)
+- CLICK_ADD: Click add to cart button (provide selector)
+- GO_CART: Navigate to cart (provide selector or URL)
+- EXTRACT_INFO: Extract product info (price, title, stock)
+- FAIL: Cannot proceed (provide reason)
+
+Rules:
+1. Output ONLY valid JSON
+2. Use common CSS selectors that would work on most sites
+3. If you see a quantity input, SET_QTY first, then CLICK_ADD
+4. Look for buttons with text like "Add to Cart", "Add to Bag", "Buy Now"
+
+Output format:
+{
+  "action": "SET_QTY" | "CLICK_ADD" | "GO_CART" | "EXTRACT_INFO" | "FAIL",
+  "selector": "CSS selector or null",
+  "value": "value to set or null", 
+  "reason": "brief explanation",
+  "extractedInfo": {
+    "price": "$XX.XX or null",
+    "title": "product title or null",
+    "inStock": true/false/null
+  }
+}
+
+Output ONLY the JSON, nothing else:
+`.trim();
+
+  try {
+    const result = await callGroq([{ role: 'user', content: prompt }], MODEL_REASONING);
+    const decision = JSON.parse(cleanJsonResponse(result));
+
+    console.log('[SUCCESS] Agent decision:', decision.action, decision.reason);
+    res.json({ success: true, ...decision });
+  } catch (e) {
+    console.error('[ERROR] /agent-decide failed:', e);
+    res.status(500).json({ success: false, error: e.message });
+  }
 });
 
 app.listen(3001, () => {
