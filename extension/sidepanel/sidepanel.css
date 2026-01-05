@@ -165,6 +165,29 @@ td {
   background: #0f0f16;
 }
 
+/* ========== Email Preview Styling ========== */
+.email-preview {
+  max-width: 100%;
+  overflow: hidden;
+  background: #12121a;
+  border: 1px solid #2a2a35;
+  border-radius: 8px;
+  padding: 10px;
+  margin: 8px 0;
+}
+
+.email-preview pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #d6d6db;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 .welcome {
   font-size: 16px;
   color: #ffffff;
@@ -274,37 +297,65 @@ td {
 /* ========== Agent Action Buttons ========== */
 .agent-buttons {
   display: flex;
-  gap: 8px;
-  margin-top: 10px;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.agent-buttons.vertical {
+  flex-direction: column;
 }
 
 .agent-btn {
-  flex: 1;
-  padding: 10px;
-  border-radius: 6px;
+  width: 100%;
+  padding: 12px;
+  border-radius: 8px;
   border: none;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
-  transition: all 0.2s;
+  transition: all 0.3s;
+  position: relative;
+  overflow: hidden;
+}
+
+.agent-btn::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.1), transparent);
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+
+.agent-btn:hover::before {
+  opacity: 1;
 }
 
 .agent-btn.handle-it {
-  background: #2a2a35;
+  background: linear-gradient(135deg, #2a2a35, #1a1a25);
   color: #d6d6db;
+  border: 1px solid #3a3a45;
 }
 
 .agent-btn.handle-it:hover {
-  background: #3a3a45;
+  background: linear-gradient(135deg, #3a3a45, #2a2a35);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
 
 .agent-btn.figure-out {
   background: linear-gradient(135deg, #1a3a5c, #143d2b);
   color: #7dffb3;
+  border: 1px solid rgba(125, 255, 179, 0.2);
 }
 
 .agent-btn.figure-out:hover {
   background: linear-gradient(135deg, #1f4570, #1a5038);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(125, 255, 179, 0.2);
 }
 
 /* ========== Agent Status Indicator ========== */
@@ -336,4 +387,185 @@ td {
 .agent-status .status-text {
   color: #9fa8ff;
   font-size: 12px;
+}
+
+.order-summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 12px;
+  background: linear-gradient(135deg, #1a1a2e, #0f0f16);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.order-summary-table th {
+  background: linear-gradient(135deg, #1a3a5c, #143d2b);
+  color: #7dffb3;
+  padding: 12px 10px;
+  text-align: left;
+  font-weight: 600;
+  border-bottom: 2px solid rgba(125, 255, 179, 0.3);
+}
+
+.order-summary-table td {
+  padding: 10px;
+  background: rgba(15, 15, 22, 0.8);
+  border-bottom: 1px solid #2a2a35;
+  color: #d6d6db;
+}
+
+.order-summary-table tr:last-child td {
+  border-bottom: none;
+}
+
+.order-summary-table tr:hover td {
+  background: rgba(26, 26, 46, 0.6);
+}
+
+.order-summary-table a {
+  color: #7db3ff;
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.order-summary-table a:hover {
+  color: #9fc9ff;
+  text-decoration: underline;
+}
+
+.order-summary-header {
+  background: linear-gradient(135deg, #1a3a5c, #143d2b);
+  color: #7dffb3;
+  padding: 12px;
+  border-radius: 8px;
+  margin: 12px 0 8px 0;
+  font-weight: 600;
+  font-size: 14px;
+  border: 1px solid rgba(125, 255, 179, 0.2);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.summary-stats {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.stat-success {
+  color: #7dffb3;
+}
+
+.stat-manual {
+  color: #7db3ff;
+}
+
+.stat-skipped {
+  color: #ffcc00;
+}
+
+.stat-failed {
+  color: #ff8a8a;
+}
+
+/* ========== Status Badges ========== */
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 12px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.status-badge.status-success {
+  background: rgba(29, 209, 106, 0.15);
+  color: #7dffb3;
+  border: 1px solid rgba(125, 255, 179, 0.3);
+}
+
+.status-badge.status-failed {
+  background: rgba(255, 107, 107, 0.15);
+  color: #ff8a8a;
+  border: 1px solid rgba(255, 138, 138, 0.3);
+}
+
+.status-badge.status-manual {
+  background: rgba(125, 179, 255, 0.15);
+  color: #7db3ff;
+  border: 1px solid rgba(125, 179, 255, 0.3);
+}
+
+.status-badge.status-skipped {
+  background: rgba(255, 204, 0, 0.15);
+  color: #ffcc00;
+  border: 1px solid rgba(255, 204, 0, 0.3);
+}
+
+.status-badge.status-email {
+  background: rgba(76, 139, 245, 0.15);
+  color: #4c8bf5;
+  border: 1px solid rgba(76, 139, 245, 0.3);
+}
+
+/* ========== Enhanced Order Table ========== */
+.order-summary-table .product-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.order-summary-table .product-name {
+  font-weight: 500;
+  color: #d6d6db;
+}
+
+.order-summary-table .order-sku {
+  font-size: 10px;
+  color: #888;
+  font-family: monospace;
+}
+
+.order-summary-table .site-name {
+  color: #9fa8ff;
+  font-size: 11px;
+}
+
+.order-summary-table .qty-cell {
+  text-align: center;
+  font-weight: 600;
+  color: #7dffb3;
+}
+
+.order-summary-table .action-cell {
+  text-align: center;
+}
+
+.order-summary-table .no-link {
+  color: #555;
+}
+
+/* Row hover effects based on status */
+.order-row.status-success:hover td {
+  background: rgba(29, 209, 106, 0.08);
+}
+
+.order-row.status-failed:hover td {
+  background: rgba(255, 107, 107, 0.08);
+}
+
+.order-row.status-manual:hover td {
+  background: rgba(125, 179, 255, 0.08);
+}
+
+.order-row.status-skipped:hover td {
+  background: rgba(255, 204, 0, 0.08);
 }

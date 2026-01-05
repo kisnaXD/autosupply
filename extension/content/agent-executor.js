@@ -1,19 +1,14 @@
-// Agent Executor - Handles live browser actions for AI agent search
 (() => {
     console.log("🤖 AutoSupply Agent Executor active");
 
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-    // ========== Search Result Extraction ==========
-
     const extractGoogleResults = () => {
         const results = [];
-
-        // Google search result selectors
         const resultElements = document.querySelectorAll('div.g, div[data-hveid]');
 
         resultElements.forEach((el, index) => {
-            if (index >= 10) return; // Limit to first 10
+            if (index >= 10) return;
 
             const linkEl = el.querySelector('a[href^="http"]');
             const titleEl = el.querySelector('h3');
@@ -21,7 +16,6 @@
 
             if (linkEl && titleEl) {
                 const url = linkEl.href;
-                // Skip Google's own pages
                 if (url.includes('google.com/search') || url.includes('accounts.google')) return;
 
                 results.push({
@@ -37,19 +31,11 @@
         return results;
     };
 
-    // ========== Product Page Actions ==========
-
     const extractPageContent = () => {
-        // Get a clean version of page content for LLM analysis
         const body = document.body.cloneNode(true);
-
-        // Remove scripts, styles, etc.
         body.querySelectorAll('script, style, noscript, iframe').forEach(el => el.remove());
-
-        // Get text content
         const text = body.innerText?.substring(0, 5000) || '';
 
-        // Also get key elements
         const buttons = [...document.querySelectorAll('button, input[type="submit"], a.btn, [class*="add-to-cart"], [class*="buy"]')]
             .slice(0, 10)
             .map(el => ({
@@ -78,21 +64,202 @@
         };
     };
 
+    const setQuantityRobust = async (targetQty, providedSelector = null) => {
+        const qty = parseInt(targetQty) || 1;
+
+        const strategyInputField = async () => {
+            const selectors = providedSelector ? [providedSelector] : [
+                'input[type="number"][name*="qty"]',
+                'input[type="number"][name*="quantity"]',
+                'input[type="number"][id*="qty"]',
+                'input[type="number"][id*="quantity"]',
+                'input[type="number"][class*="qty"]',
+                'input[type="number"][class*="quantity"]',
+                'input[type="text"][name*="qty"]',
+                'input[type="text"][name*="quantity"]',
+                'input[type="number"]',
+                'input[name="qty"]',
+                'input[id="qty"]'
+            ];
+
+            for (const sel of selectors) {
+                const inputs = document.querySelectorAll(sel);
+                for (const input of inputs) {
+                    if (!input || input.disabled || input.readOnly) continue;
+
+                    if (input.max && parseInt(input.max) < qty) continue;
+
+                    input.focus();
+                    input.select();
+                    input.value = '';
+
+                    const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                    nativeInputValueSetter.call(input, qty);
+
+                    const events = [
+                        new Event('input', { bubbles: true }),
+                        new Event('change', { bubbles: true }),
+                        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+                        new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }),
+                        new Event('blur', { bubbles: true })
+                    ];
+
+                    events.forEach(e => input.dispatchEvent(e));
+                    input.blur();
+                    await sleep(300);
+
+                    if (input.value == qty) {
+                        return { success: true, method: 'input' };
+                    }
+                }
+            }
+            return { success: false };
+        };
+
+        const strategySelectDropdown = async () => {
+            const selectors = providedSelector ? [providedSelector] : [
+                'select[name*="qty"]',
+                'select[name*="quantity"]',
+                'select[id*="qty"]',
+                'select[id*="quantity"]',
+                'select[class*="qty"]',
+                'select'
+            ];
+
+            for (const sel of selectors) {
+                const selects = document.querySelectorAll(sel);
+                for (const select of selects) {
+                    if (!select || select.disabled) continue;
+
+                    const options = [...select.options];
+                    if (options.length === 0 || options.length > 50) continue;
+
+                    const hasNumbers = options.some(o => !isNaN(parseInt(o.value)) || !isNaN(parseInt(o.text)));
+                    if (!hasNumbers) continue;
+
+                    const exactMatch = options.find(o =>
+                        parseInt(o.value) === qty ||
+                        parseInt(o.text) === qty ||
+                        o.text.trim() === String(qty)
+                    );
+
+                    if (exactMatch) {
+                        select.value = exactMatch.value;
+                        select.dispatchEvent(new Event('change', { bubbles: true }));
+                        select.dispatchEvent(new Event('input', { bubbles: true }));
+                        await sleep(200);
+                        return { success: true, method: 'select-exact', value: qty };
+                    }
+
+                    const numericOptions = options
+                        .map(o => ({ option: o, num: parseInt(o.value) || parseInt(o.text) }))
+                        .filter(({ num }) => !isNaN(num))
+                        .sort((a, b) => Math.abs(a.num - qty) - Math.abs(b.num - qty));
+
+                    if (numericOptions.length > 0) {
+                        const closest = numericOptions[0];
+                        select.value = closest.option.value;
+                        select.dispatchEvent(new Event('change', { bubbles: true }));
+                        await sleep(200);
+                        return { success: true, method: 'select-closest', value: closest.num };
+                    }
+                }
+            }
+            return { success: false };
+        };
+
+        const strategyStepperButtons = async () => {
+            const plusSelectors = [
+                'button[class*="plus"]',
+                'button[class*="increase"]',
+                'button[class*="increment"]',
+                'button[aria-label*="increase" i]',
+                'a[class*="plus"]',
+                'span[class*="plus"][role="button"]',
+                '[data-action="increase"]',
+                'button:has(svg[class*="plus"])'
+            ];
+
+            let plusButton = null;
+            let quantityInput = null;
+
+            for (const sel of plusSelectors) {
+                const buttons = document.querySelectorAll(sel);
+                for (const btn of buttons) {
+                    if (!btn || btn.disabled) continue;
+
+                    const nearbyInput = btn.parentElement?.querySelector('input[type="number"]') ||
+                                      btn.closest('[class*="quantity"]')?.querySelector('input[type="number"]');
+
+                    if (nearbyInput) {
+                        plusButton = btn;
+                        quantityInput = nearbyInput;
+                        break;
+                    }
+                }
+                if (plusButton) break;
+            }
+
+            if (!plusButton) {
+                const textButtons = [...document.querySelectorAll('button, a, span[role="button"]')];
+                plusButton = textButtons.find(b => {
+                    const text = b.innerText?.toLowerCase() || '';
+                    return (text === '+' || text === '＋') && !b.disabled;
+                });
+            }
+
+            if (plusButton && quantityInput) {
+                const currentValue = parseInt(quantityInput.value) || 1;
+                const clicksNeeded = Math.max(0, qty - currentValue);
+
+                for (let i = 0; i < clicksNeeded && i < 50; i++) {
+                    plusButton.click();
+                    await sleep(150);
+                }
+
+                await sleep(300);
+                const finalValue = parseInt(quantityInput.value) || currentValue;
+
+                if (finalValue === qty) {
+                    return { success: true, method: 'stepper', value: qty };
+                }
+            }
+
+            return { success: false };
+        };
+
+        const strategies = [
+            strategyInputField,
+            strategySelectDropdown,
+            strategyStepperButtons
+        ];
+
+        for (const strategy of strategies) {
+            const result = await strategy();
+            if (result.success) {
+                return result;
+            }
+        }
+
+        if (qty === 1) {
+            return { success: true, method: 'default', message: 'Default quantity is 1' };
+        }
+
+        return { success: false, message: 'No quantity control found' };
+    };
+
     const executeAction = async (action) => {
         console.log(`🎯 Executing action: ${action.action}`);
 
         try {
             switch (action.action) {
                 case 'SET_QTY': {
-                    const input = document.querySelector(action.selector);
-                    if (input) {
-                        input.value = action.value;
-                        input.dispatchEvent(new Event('change', { bubbles: true }));
-                        input.dispatchEvent(new Event('input', { bubbles: true }));
-                        console.log(`✅ Set quantity to ${action.value}`);
-                        return { success: true, message: `Set quantity to ${action.value}` };
+                    const result = await setQuantityRobust(action.value, action.selector);
+                    if (result.success) {
+                        console.log(`✅ Set quantity to ${action.value} via ${result.method}`);
+                        return { success: true, message: `Set quantity to ${action.value}`, method: result.method };
                     }
-                    return { success: false, message: 'Quantity input not found' };
+                    return { success: false, message: result.message || 'Quantity control not found' };
                 }
 
                 case 'CLICK_ADD': {

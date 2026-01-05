@@ -539,24 +539,27 @@ Page content (truncated):
 ${pageContent.substring(0, 4000)}
 
 Analyze and decide the NEXT action. Choose from:
-- SET_QTY: Set quantity input (provide selector and value)
+- SET_QTY: Set quantity input (provide precise selector and value)
 - CLICK_ADD: Click add to cart button (provide selector)
 - GO_CART: Navigate to cart (provide selector or URL)
 - EXTRACT_INFO: Extract product info (price, title, stock)
 - FAIL: Cannot proceed (provide reason)
 
-Rules:
-1. Output ONLY valid JSON
-2. Use common CSS selectors that would work on most sites
-3. If you see a quantity input, SET_QTY first, then CLICK_ADD
-4. Look for buttons with text like "Add to Cart", "Add to Bag", "Buy Now"
+CRITICAL RULES for SET_QTY:
+1. Identify ALL possible quantity controls: input fields, select dropdowns, stepper buttons
+2. For input fields, provide the MOST SPECIFIC selector possible (prefer ID > name > class)
+3. For select dropdowns, check if the target quantity is available as an option
+4. For stepper buttons, note if there are plus/minus buttons
+5. If multiple quantity controls exist, choose the most reliable one
+6. Consider data attributes like [data-quantity], [data-qty]
+7. Look for ARIA attributes like [role="spinbutton"]
 
 Output format:
 {
   "action": "SET_QTY" | "CLICK_ADD" | "GO_CART" | "EXTRACT_INFO" | "FAIL",
-  "selector": "CSS selector or null",
-  "value": "value to set or null", 
-  "reason": "brief explanation",
+  "selector": "MOST SPECIFIC CSS selector or null",
+  "value": "value to set or null",
+  "reason": "brief explanation of why this selector was chosen",
   "extractedInfo": {
     "price": "$XX.XX or null",
     "title": "product title or null",

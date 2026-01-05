@@ -2,16 +2,18 @@ import { decideExecution } from "./agent/decision.js";
 
 let executionQueue = [];
 let currentIndex = 0;
-let pendingMaxQty = null; // Store max qty for quantity-limited items
+let pendingMaxQty = null;
+let completedOrders = [];
 
-// ========== Agent State ==========
 let agentState = {
   active: false,
-  phase: null, // 'SEARCHING', 'ANALYZING', 'EXECUTING'
+  phase: null,
   currentItem: null,
   options: [],
   selectedOption: null,
-  retryCount: 0
+  retryCount: 0,
+  setQtyAttempts: 0,
+  maxSetQtyAttempts: 3
 };
 
 // ========== Multi-Order State (for split quantity across sites) ==========
@@ -29,11 +31,31 @@ chrome.runtime.onInstalled.addListener(() => {
 
 let currentTabId = null;
 
+// Helper to track order outcomes
+function trackOrder(status, reason = null) {
+  const item = executionQueue[currentIndex];
+  if (!item) return;
+
+  const orderInfo = {
+    itemName: item.name || 'Unknown Product',
+    sku: item.sku || '',
+    site: item.productLink ? new URL(item.productLink).hostname.replace('www.', '') : 'Unknown',
+    url: item.productLink || '',
+    quantity: item.recommendedQty || 1,
+    status: status, // SUCCESS, FAILED, MANUAL, SKIPPED
+    reason: reason
+  };
+
+  completedOrders.push(orderInfo);
+  console.log('Order tracked:', orderInfo);
+}
+
 // Wrapper to handle async message processing
 function handleMessage(msg) {
   if (msg.action === "START_WEB_EXECUTION") {
     executionQueue = msg.items || [];
     currentIndex = 0;
+    completedOrders = [];
     runNextItem();
     return;
   }
@@ -75,20 +97,116 @@ function handleMessage(msg) {
 
   if (msg.type === "QUANTITY_REJECTED") {
     // User rejected the adjusted quantity, skip this item
+    trackOrder('SKIPPED', 'Quantity limit rejected by user');
     currentIndex++;
     runNextItem();
     return;
   }
 
   if (msg.type === "ORDER_PLACED") {
-    // User confirmed they placed the order, move to next item
-    currentIndex++;
-    runNextItem();
+    // User confirmed they placed the order - order was already tracked in SUCCESS outcome
+    // Trigger cart navigation before moving to next item
+    if (currentTabId) {
+      chrome.scripting.executeScript({
+        target: { tabId: currentTabId },
+        func: () => {
+          // Robust cart navigation logic
+          const navigateToCart = () => {
+            console.log('🛒 Attempting robust cart navigation...');
+
+            // Strategy 1: Look for visible cart links/buttons with various selectors
+            const cartSelectors = [
+              // Direct cart links
+              "a[href*='/cart']",
+              "a[href*='/shopping-cart']",
+              "a[href*='/checkout/cart']",
+              "a[href*='/basket']",
+              "a[href*='/bag']",
+              // Cart buttons/icons
+              "[id*='cart'] a",
+              "[id*='cart'] button",
+              "[class*='cart'] a",
+              "[class*='cart'] button",
+              "a[id*='cart']",
+              "button[id*='cart']",
+              // Aria labels
+              "a[aria-label*='cart' i]",
+              "a[aria-label*='view cart' i]",
+              "a[aria-label*='shopping cart' i]",
+              "button[aria-label*='cart' i]",
+              // View cart buttons (common after add to cart)
+              "a:contains('View Cart')",
+              "button:contains('View Cart')",
+              "a:contains('Go to Cart')",
+              "a:contains('Checkout')",
+              // Mini-cart view cart links
+              "[class*='minicart'] a[href*='cart']",
+              "[class*='mini-cart'] a[href*='cart']",
+              "[class*='cart-drawer'] a[href*='cart']"
+            ];
+
+            const isVisible = el => {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 && r.bottom > 0;
+            };
+
+            for (const selector of cartSelectors) {
+              try {
+                const elements = [...document.querySelectorAll(selector)].filter(isVisible);
+                if (elements.length > 0) {
+                  console.log('✅ Found cart element:', selector, elements[0]);
+                  elements[0].click();
+                  return true;
+                }
+              } catch (e) {
+                // Invalid selector, skip
+              }
+            }
+
+            // Strategy 2: Search by text content
+            const allLinks = [...document.querySelectorAll('a, button')].filter(isVisible);
+            const cartKeywords = ['view cart', 'go to cart', 'shopping cart', 'checkout', 'view bag', 'view basket'];
+
+            for (const el of allLinks) {
+              const text = el.textContent?.toLowerCase().trim() || '';
+              if (cartKeywords.some(kw => text.includes(kw))) {
+                console.log('✅ Found cart link by text:', text);
+                el.click();
+                return true;
+              }
+            }
+
+            // Strategy 3: Try common cart URLs directly
+            const cartUrls = ['/cart', '/checkout/cart', '/shopping-cart', '/basket', '/bag'];
+            const currentHost = location.origin;
+
+            for (const path of cartUrls) {
+              const testUrl = currentHost + path;
+              // We'll just navigate to /cart as a fallback
+              console.log('⚠️ No cart button found, navigating to:', currentHost + '/cart');
+              location.href = currentHost + '/cart';
+              return true;
+            }
+
+            return false;
+          };
+
+          navigateToCart();
+        }
+      });
+    }
+
+    // Move to next item after allowing time for navigation
+    setTimeout(() => {
+      currentIndex++;
+      runNextItem();
+    }, 2000);
     return;
   }
 
   if (msg.type === "ORDER_SKIP") {
     // User wants to skip this item without placing order
+    trackOrder('SKIPPED', 'User chose to skip');
     currentIndex++;
     runNextItem();
     return;
@@ -160,6 +278,7 @@ function handleMessage(msg) {
   if (msg.type === "HANDLE_IT_MYSELF") {
     // User wants to handle manually, skip this item
     console.log("Received HANDLE_IT_MYSELF");
+    trackOrder('MANUAL', 'User will handle manually');
     chrome.runtime.sendMessage({
       type: "SIDE_PANEL_LOG",
       payload: { text: "Skipping - you'll handle this manually" }
@@ -266,7 +385,6 @@ function handleMessage(msg) {
   }
 
   if (msg.type === "AGENT_CANCEL") {
-    // User cancelled agent search
     console.log("Received AGENT_CANCEL");
     agentState.active = false;
     chrome.runtime.sendMessage({
@@ -275,6 +393,96 @@ function handleMessage(msg) {
     });
     currentIndex++;
     runNextItem();
+    return;
+  }
+
+  if (msg.type === "SET_QTY_HANDLE_MANUALLY") {
+    console.log("User will handle SET_QTY manually");
+    agentState.active = false;
+
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (tabs[0] && agentState.currentItem) {
+        const orderInfo = {
+          itemName: agentState.currentItem.name,
+          sku: agentState.currentItem.sku || '',
+          site: agentState.selectedOption?.site || new URL(tabs[0].url).hostname.replace('www.', ''),
+          url: tabs[0].url,
+          quantity: agentState.currentItem.recommendedQty,
+          status: 'MANUAL',
+          reason: 'User chose to handle manually'
+        };
+
+        completedOrders.push(orderInfo);
+        console.log('Manual order tracked:', orderInfo);
+      }
+    });
+
+    currentIndex++;
+    runNextItem();
+    return;
+  }
+
+  if (msg.type === "SET_QTY_CHOOSE_ANOTHER") {
+    console.log("User wants to choose another website");
+
+    if (agentState.currentItem) {
+      agentState.retryCount++;
+      runAgentSearch(agentState.currentItem, true).catch(e => {
+        console.error("Agent search error:", e);
+        chrome.runtime.sendMessage({
+          type: "SIDE_PANEL_AGENT_FAILED",
+          payload: { reason: e.message }
+        });
+        agentState.active = false;
+        currentIndex++;
+        runNextItem();
+      });
+    }
+    return;
+  }
+
+  if (msg.type === "AGENT_HANDLE_MANUALLY") {
+    console.log("User will handle agent execution manually");
+    agentState.active = false;
+
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (tabs[0] && agentState.currentItem) {
+        const orderInfo = {
+          itemName: agentState.currentItem.name,
+          sku: agentState.currentItem.sku || '',
+          site: agentState.selectedOption?.site || new URL(tabs[0].url).hostname.replace('www.', ''),
+          url: tabs[0].url,
+          quantity: agentState.currentItem.recommendedQty,
+          status: 'MANUAL',
+          reason: 'User chose to handle manually'
+        };
+
+        completedOrders.push(orderInfo);
+        console.log('Manual order tracked:', orderInfo);
+      }
+    });
+
+    currentIndex++;
+    runNextItem();
+    return;
+  }
+
+  if (msg.type === "AGENT_TRY_ANOTHER") {
+    console.log("User wants to try another website");
+
+    if (agentState.currentItem) {
+      agentState.retryCount++;
+      runAgentSearch(agentState.currentItem, true).catch(e => {
+        console.error("Agent search error:", e);
+        chrome.runtime.sendMessage({
+          type: "SIDE_PANEL_AGENT_FAILED",
+          payload: { reason: e.message }
+        });
+        agentState.active = false;
+        currentIndex++;
+        runNextItem();
+      });
+    }
     return;
   }
 }
@@ -289,19 +497,38 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 async function runNextItem() {
   if (currentIndex >= executionQueue.length) {
+    console.log('All items processed. Sending completion with orders:', completedOrders);
+
     chrome.runtime.sendMessage({
       type: "SIDE_PANEL_ALL_COMPLETE",
-      payload: { text: "🎉 All items have been added to carts! Please review your carts and complete checkout." }
+      payload: {
+        text: "🎉 All items have been added to carts! Please review your carts and complete checkout.",
+        orders: completedOrders
+      }
     });
     return;
   }
 
   const item = executionQueue[currentIndex];
 
+  // Strict validation: only open URLs from the original execution queue
+  if (!item.productLink || !item.productLink.startsWith('http')) {
+    console.error('❌ Invalid product link, skipping item:', item);
+    trackOrder('FAILED', 'Invalid product link from source data');
+    currentIndex++;
+    runNextItem();
+    return;
+  }
+
+  console.log(`📦 Opening item ${currentIndex + 1}/${executionQueue.length}`);
+  console.log(`   Product: ${item.name}`);
+  console.log(`   URL (from source): ${item.productLink}`);
+  console.log(`   Quantity: ${item.recommendedQty}`);
+
   chrome.runtime.sendMessage({
     type: "SIDE_PANEL_LOG",
     payload: {
-      text: `Opening Vendor ${currentIndex + 1}/${executionQueue.length}`
+      text: `Opening Vendor ${currentIndex + 1}/${executionQueue.length}: ${item.name}`
     }
   });
 
@@ -365,6 +592,8 @@ function handleExecutionResult(msg) {
   });
 
   if (msg.outcome === "SUCCESS") {
+    // Track the successful order
+    trackOrder('SUCCESS', 'Added to cart successfully');
     // Show order placement confirmation
     chrome.runtime.sendMessage({
       type: "SIDE_PANEL_ORDER_PLACEMENT",
@@ -397,6 +626,7 @@ function handleExecutionResult(msg) {
 
   if (msg.outcome === "AUTO_PROCEEDED") {
     // Item was added to cart with adjusted quantity, auto-proceed to next
+    trackOrder('SUCCESS', `Auto-proceeded with ${msg.quantity} units`);
     chrome.runtime.sendMessage({
       type: "SIDE_PANEL_AUTO_PROCEEDED",
       payload: {
@@ -500,10 +730,10 @@ async function runAgentSearch(item, broaderSearch = false) {
       payload: { status: `Searching: "${query}"`, phase: 'SEARCHING' }
     });
 
-    // Step 2: Open Google search in current tab
     const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
 
-    await chrome.tabs.update(currentTabId, { url: searchUrl });
+    const newTab = await chrome.tabs.create({ url: searchUrl, active: true });
+    currentTabId = newTab.id;
     await waitForTabLoad(currentTabId);
 
     // Wait longer for Google to fully render results (important!)
@@ -643,8 +873,10 @@ async function runAgentSearch(item, broaderSearch = false) {
 
 async function executeAgentOption(option) {
   try {
-    // Navigate to the product page
-    await chrome.tabs.update(currentTabId, { url: option.url });
+    agentState.setQtyAttempts = 0;
+
+    const newTab = await chrome.tabs.create({ url: option.url, active: true });
+    currentTabId = newTab.id;
     await waitForTabLoad(currentTabId);
 
     // Wait for page to render
@@ -693,11 +925,16 @@ async function executeAgentOption(option) {
 
   } catch (e) {
     console.error("Agent execution failed:", e);
+
     chrome.runtime.sendMessage({
-      type: "SIDE_PANEL_AGENT_FAILED",
-      payload: { reason: e.message }
+      type: "SIDE_PANEL_AGENT_EXECUTION_FAILED",
+      payload: {
+        reason: e.message,
+        site: option.site || 'unknown',
+        url: option.url || '',
+        item: agentState.currentItem
+      }
     });
-    agentState.active = false;
   }
 }
 
@@ -713,7 +950,6 @@ async function executeActionSequence(decision, item) {
       payload: { status: `Action: ${currentDecision.action}`, phase: 'EXECUTING' }
     });
 
-    // Execute the action
     const [{ result: actionResult }] = await chrome.scripting.executeScript({
       target: { tabId: currentTabId },
       func: (action) => {
@@ -723,95 +959,170 @@ async function executeActionSequence(decision, item) {
           switch (action.action) {
             case 'SET_QTY': {
               const targetQty = parseInt(action.value) || 1;
-              console.log('Setting quantity to:', targetQty);
 
-              // Strategy 1: Try input elements (number, text)
-              const inputSelectors = [
-                action.selector,
-                'input[type="number"]',
-                'input[name*="qty"]',
-                'input[name*="quantity"]',
-                'input[id*="qty"]',
-                'input[id*="quantity"]',
-                'input[type="text"][name*="qty"]'
-              ].filter(Boolean);
+              const strategyInputField = async () => {
+                const selectors = action.selector ? [action.selector] : [
+                  'input[type="number"][name*="qty"]',
+                  'input[type="number"][name*="quantity"]',
+                  'input[type="number"][id*="qty"]',
+                  'input[type="number"][id*="quantity"]',
+                  'input[type="number"][class*="qty"]',
+                  'input[type="text"][name*="qty"]',
+                  'input[type="number"]',
+                  'input[name="qty"]',
+                  'input[id="qty"]'
+                ];
 
-              for (const sel of inputSelectors) {
-                const input = document.querySelector(sel);
-                if (input && (input.type === 'number' || input.type === 'text')) {
-                  input.focus();
-                  input.value = targetQty;
-                  input.dispatchEvent(new Event('input', { bubbles: true }));
-                  input.dispatchEvent(new Event('change', { bubbles: true }));
-                  input.blur();
-                  console.log('Set quantity via input:', sel);
-                  return { success: true, action: 'SET_QTY' };
-                }
-              }
+                for (const sel of selectors) {
+                  const inputs = document.querySelectorAll(sel);
+                  for (const input of inputs) {
+                    if (!input || input.disabled || input.readOnly) continue;
+                    if (input.max && parseInt(input.max) < targetQty) continue;
 
-              // Strategy 2: Try select dropdowns
-              const selectSelectors = [
-                'select[name*="qty"]',
-                'select[name*="quantity"]',
-                'select[id*="qty"]',
-                'select[id*="quantity"]',
-                'select[class*="qty"]',
-                'select[class*="quantity"]',
-                'select'
-              ];
+                    input.focus();
+                    input.select();
+                    input.value = '';
 
-              for (const sel of selectSelectors) {
-                const selects = document.querySelectorAll(sel);
-                for (const select of selects) {
-                  // Check if this looks like a quantity dropdown
-                  const options = [...select.options];
-                  const hasNumbers = options.some(o => !isNaN(parseInt(o.value)));
+                    const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                    nativeInputValueSetter.call(input, targetQty);
 
-                  if (hasNumbers || options.length <= 20) {
-                    // Try exact match first
-                    const exactOption = options.find(o => parseInt(o.value) === targetQty || o.text.trim() === String(targetQty));
-                    if (exactOption) {
-                      select.value = exactOption.value;
-                      select.dispatchEvent(new Event('change', { bubbles: true }));
-                      console.log('Set quantity via select (exact):', sel);
-                      return { success: true, action: 'SET_QTY' };
-                    }
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                    input.dispatchEvent(new Event('blur', { bubbles: true }));
+                    input.blur();
+                    await sleep(300);
 
-                    // Find closest available value
-                    const numericOptions = options.filter(o => !isNaN(parseInt(o.value)));
-                    if (numericOptions.length > 0) {
-                      numericOptions.sort((a, b) => Math.abs(parseInt(a.value) - targetQty) - Math.abs(parseInt(b.value) - targetQty));
-                      select.value = numericOptions[0].value;
-                      select.dispatchEvent(new Event('change', { bubbles: true }));
-                      console.log('Set quantity via select (closest):', sel, 'value:', numericOptions[0].value);
-                      return { success: true, action: 'SET_QTY' };
+                    if (input.value == targetQty) {
+                      return { success: true, method: 'input' };
                     }
                   }
                 }
-              }
+                return { success: false };
+              };
 
-              // Strategy 3: Try stepper buttons
-              const plusButtons = document.querySelectorAll('[class*="plus"], [class*="increase"], [aria-label*="increase"], button:has(+ input[type="number"])');
-              if (plusButtons.length > 0) {
-                const plusBtn = plusButtons[0];
-                for (let i = 1; i < targetQty; i++) {
-                  plusBtn.click();
-                  await sleep(100);
+              const strategySelectDropdown = async () => {
+                const selectors = action.selector ? [action.selector] : [
+                  'select[name*="qty"]',
+                  'select[name*="quantity"]',
+                  'select[id*="qty"]',
+                  'select[class*="qty"]',
+                  'select'
+                ];
+
+                for (const sel of selectors) {
+                  const selects = document.querySelectorAll(sel);
+                  for (const select of selects) {
+                    if (!select || select.disabled) continue;
+
+                    const options = [...select.options];
+                    if (options.length === 0 || options.length > 50) continue;
+
+                    const hasNumbers = options.some(o => !isNaN(parseInt(o.value)) || !isNaN(parseInt(o.text)));
+                    if (!hasNumbers) continue;
+
+                    const exactMatch = options.find(o =>
+                      parseInt(o.value) === targetQty ||
+                      parseInt(o.text) === targetQty ||
+                      o.text.trim() === String(targetQty)
+                    );
+
+                    if (exactMatch) {
+                      select.value = exactMatch.value;
+                      select.dispatchEvent(new Event('change', { bubbles: true }));
+                      await sleep(200);
+                      return { success: true, method: 'select-exact' };
+                    }
+
+                    const numericOptions = options
+                      .map(o => ({ option: o, num: parseInt(o.value) || parseInt(o.text) }))
+                      .filter(({ num }) => !isNaN(num))
+                      .sort((a, b) => Math.abs(a.num - targetQty) - Math.abs(b.num - targetQty));
+
+                    if (numericOptions.length > 0) {
+                      const closest = numericOptions[0];
+                      select.value = closest.option.value;
+                      select.dispatchEvent(new Event('change', { bubbles: true }));
+                      await sleep(200);
+                      return { success: true, method: 'select-closest' };
+                    }
+                  }
                 }
-                console.log('Set quantity via stepper');
-                return { success: true, action: 'SET_QTY' };
+                return { success: false };
+              };
+
+              const strategyStepperButtons = async () => {
+                const plusSelectors = [
+                  'button[class*="plus"]',
+                  'button[class*="increase"]',
+                  'button[class*="increment"]',
+                  'button[aria-label*="increase" i]',
+                  'a[class*="plus"]',
+                  '[data-action="increase"]'
+                ];
+
+                let plusButton = null;
+                let quantityInput = null;
+
+                for (const sel of plusSelectors) {
+                  const buttons = document.querySelectorAll(sel);
+                  for (const btn of buttons) {
+                    if (!btn || btn.disabled) continue;
+
+                    const nearbyInput = btn.parentElement?.querySelector('input[type="number"]') ||
+                      btn.closest('[class*="quantity"]')?.querySelector('input[type="number"]');
+
+                    if (nearbyInput) {
+                      plusButton = btn;
+                      quantityInput = nearbyInput;
+                      break;
+                    }
+                  }
+                  if (plusButton) break;
+                }
+
+                if (!plusButton) {
+                  const textButtons = [...document.querySelectorAll('button, a, span[role="button"]')];
+                  plusButton = textButtons.find(b => {
+                    const text = b.innerText?.toLowerCase() || '';
+                    return (text === '+' || text === '＋') && !b.disabled;
+                  });
+                }
+
+                if (plusButton && quantityInput) {
+                  const currentValue = parseInt(quantityInput.value) || 1;
+                  const clicksNeeded = Math.max(0, targetQty - currentValue);
+
+                  for (let i = 0; i < clicksNeeded && i < 50; i++) {
+                    plusButton.click();
+                    await sleep(150);
+                  }
+
+                  await sleep(300);
+                  const finalValue = parseInt(quantityInput.value) || currentValue;
+
+                  if (finalValue === targetQty) {
+                    return { success: true, method: 'stepper' };
+                  }
+                }
+
+                return { success: false };
+              };
+
+              const strategies = [strategyInputField, strategySelectDropdown, strategyStepperButtons];
+
+              for (const strategy of strategies) {
+                const result = await strategy();
+                if (result.success) {
+                  return { success: true, action: 'SET_QTY', method: result.method };
+                }
               }
 
-              // If we couldn't set quantity but it's 1, just proceed (default is usually 1)
               if (targetQty === 1) {
-                console.log('Target qty is 1, proceeding with default');
-                return { success: true, action: 'SET_QTY' };
+                return { success: true, action: 'SET_QTY', method: 'default' };
               }
 
-              // Strategy 4: Flag for multi-click add to cart (click add button multiple times)
-              console.log('No quantity selector found - will use multi-click add to cart');
-              window.__useMultiClickAdd = targetQty;
-              return { success: true, action: 'SET_QTY', useMultiClick: targetQty };
+              return { success: false, reason: 'No quantity control found', action: 'SET_QTY' };
             }
 
             case 'CLICK_ADD': {
@@ -888,6 +1199,28 @@ async function executeActionSequence(decision, item) {
     });
 
     if (!actionResult?.success) {
+      if (currentDecision.action === 'SET_QTY') {
+        agentState.setQtyAttempts++;
+
+        if (agentState.setQtyAttempts >= agentState.maxSetQtyAttempts) {
+          chrome.runtime.sendMessage({
+            type: "SIDE_PANEL_SET_QTY_FAILED",
+            payload: {
+              item: item,
+              url: agentState.selectedOption?.url || '',
+              site: agentState.selectedOption?.site || '',
+              reason: actionResult?.reason || 'Could not set quantity after 3 attempts'
+            }
+          });
+
+          agentState.active = false;
+          return;
+        }
+
+        await new Promise(r => setTimeout(r, 2000));
+        continue;
+      }
+
       throw new Error(actionResult?.reason || 'Action failed');
     }
 
@@ -896,9 +1229,24 @@ async function executeActionSequence(decision, item) {
 
     // If we just clicked add to cart, try to go to cart
     if (currentDecision.action === 'CLICK_ADD') {
-      await new Promise(r => setTimeout(r, 1000));
+      await new Promise(r => setTimeout(r, 3500));
 
-      // Success! Item added
+      const [{ result: currentUrl }] = await chrome.scripting.executeScript({
+        target: { tabId: currentTabId },
+        func: () => location.href
+      });
+
+      const orderInfo = {
+        itemName: item.name,
+        site: agentState.selectedOption?.site || 'unknown',
+        url: currentUrl || agentState.selectedOption?.url || '',
+        quantity: item.recommendedQty
+      };
+
+      completedOrders.push(orderInfo);
+      console.log('Order added to completedOrders:', orderInfo);
+      console.log('Total completedOrders:', completedOrders.length);
+
       chrome.runtime.sendMessage({
         type: "SIDE_PANEL_AGENT_SUCCESS",
         payload: {
@@ -909,7 +1257,6 @@ async function executeActionSequence(decision, item) {
 
       agentState.active = false;
 
-      // Move to next item after delay
       setTimeout(() => {
         currentIndex++;
         runNextItem();

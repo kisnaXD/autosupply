@@ -23,6 +23,8 @@ let currentTaskId = null;
 
 // ========== Task Persistence Functions ==========
 
+let isTaskActive = false; // Track if a task is currently running
+
 function generateTaskId() {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
   let id = '';
@@ -52,9 +54,15 @@ async function loadLatestTask() {
   const taskList = Object.values(tasks);
   if (taskList.length === 0) return null;
 
+  // Filter tasks from the last 24 hours only
+  const oneDayAgo = Date.now() - (24 * 60 * 60 * 1000);
+  const recentTasks = taskList.filter(t => t.timestamp > oneDayAgo);
+
+  if (recentTasks.length === 0) return null;
+
   // Sort by timestamp descending and get latest
-  taskList.sort((a, b) => b.timestamp - a.timestamp);
-  return taskList[0];
+  recentTasks.sort((a, b) => b.timestamp - a.timestamp);
+  return recentTasks[0];
 }
 
 async function updateTaskProgress(taskId, updates) {
@@ -65,17 +73,101 @@ async function updateTaskProgress(taskId, updates) {
   }
 }
 
+async function cleanOldTasks() {
+  // Remove tasks older than 7 days
+  const tasks = await loadAllTasks();
+  const sevenDaysAgo = Date.now() - (7 * 24 * 60 * 60 * 1000);
+  const cleanedTasks = {};
+
+  for (const [id, task] of Object.entries(tasks)) {
+    if (task.timestamp > sevenDaysAgo) {
+      cleanedTasks[id] = task;
+    }
+  }
+
+  await chrome.storage.local.set({ [TASKS_KEY]: cleanedTasks });
+}
+
 async function checkForResumableTask() {
+  // Don't show resume if task is active
+  if (isTaskActive) {
+    resumeBtn.style.display = 'none';
+    resumeBtn.disabled = true;
+    return null;
+  }
+
   const latestTask = await loadLatestTask();
   if (latestTask && latestTask.status === 'in_progress') {
     const completed = latestTask.completedItems?.length || 0;
     const total = latestTask.queue?.length || 0;
-    resumeBtn.textContent = `Resume (${completed}/${total} done)`;
+    const remaining = total - completed;
+
+    // Format time since task was saved
+    const timeSince = Date.now() - latestTask.timestamp;
+    const minutesAgo = Math.floor(timeSince / 60000);
+    const timeLabel = minutesAgo < 60 ? `${minutesAgo}m ago` : `${Math.floor(minutesAgo / 60)}h ago`;
+
+    resumeBtn.textContent = `Resume Task (${remaining} remaining) - ${timeLabel}`;
     resumeBtn.style.display = 'block';
+    resumeBtn.disabled = false;
     return latestTask;
   }
   resumeBtn.style.display = 'none';
   return null;
+}
+
+// Resume button click handler
+resumeBtn.onclick = async () => {
+  if (isTaskActive) {
+    log("A task is already running", "error");
+    return;
+  }
+
+  const task = await loadLatestTask();
+  if (!task || task.status !== 'in_progress') {
+    log("No resumable task found", "error");
+    resumeBtn.style.display = 'none';
+    return;
+  }
+
+  const completed = task.completedItems?.length || 0;
+  const remainingItems = task.queue?.slice(completed) || [];
+
+  if (remainingItems.length === 0) {
+    log("Task already completed");
+    await updateTaskProgress(task.id, { status: 'completed' });
+    resumeBtn.style.display = 'none';
+    return;
+  }
+
+  log(`Resuming task ${task.id}: ${remainingItems.length} items remaining`);
+
+  // Mark task as active
+  isTaskActive = true;
+  resumeBtn.disabled = true;
+  resumeBtn.style.display = 'none';
+  currentTaskId = task.id;
+
+  // Start execution with remaining items
+  chrome.runtime.sendMessage({
+    action: "START_WEB_EXECUTION",
+    items: remainingItems,
+    taskId: task.id,
+    isResume: true
+  });
+
+  savePhase("IDLE");
+};
+
+// Set task active state
+function setTaskActive(active) {
+  isTaskActive = active;
+  if (active) {
+    resumeBtn.disabled = true;
+    resumeBtn.style.display = 'none';
+  } else {
+    checkForResumableTask();
+  }
 }
 
 function setDecisionLabels(mode) {
@@ -100,7 +192,13 @@ function log(text, status = "success", sender = "system") {
   }
 
   messagesEl.appendChild(div);
-  messagesEl.scrollTop = messagesEl.scrollHeight;
+
+  setTimeout(() => {
+    messagesEl.scrollTo({
+      top: messagesEl.scrollHeight,
+      behavior: 'smooth'
+    });
+  }, 100);
 
   chrome.storage.local.get(LOG_KEY, d => {
     const logs = d[LOG_KEY] || [];
@@ -114,7 +212,13 @@ function logHTML(html) {
   const div = document.createElement("div");
   div.innerHTML = html;
   messagesEl.appendChild(div);
-  messagesEl.scrollTop = messagesEl.scrollHeight;
+
+  setTimeout(() => {
+    messagesEl.scrollTo({
+      top: messagesEl.scrollHeight,
+      behavior: 'smooth'
+    });
+  }, 100);
 
   chrome.storage.local.get(LOG_KEY, d => {
     const logs = d[LOG_KEY] || [];
@@ -315,7 +419,7 @@ function showNextEmail() {
 
   const item = pendingEmailPoItems[currentEmailIndex];
   log("Send This Email?");
-  logHTML(`<pre>${item.emailBody}</pre>`);
+  logHTML(`<div class="email-preview"><pre>${item.emailBody}</pre></div>`);
 }
 
 function startWebExecution() {
@@ -336,6 +440,10 @@ function startWebExecution() {
     });
 
     log(`Starting Web Procurement For ${webItems.length} Items [Task: ${currentTaskId}]`);
+
+    // Mark task as active and disable resume
+    setTaskActive(true);
+
     chrome.runtime.sendMessage({
       action: "START_WEB_EXECUTION",
       items: webItems,
@@ -438,10 +546,96 @@ chrome.runtime.onMessage.addListener(msg => {
   }
 
   if (msg.type === "SIDE_PANEL_ALL_COMPLETE") {
-    log(msg.payload.text);
+    const { text, orders } = msg.payload;
+
+    log(text);
+
+    console.log('Orders received:', orders);
+
+    if (orders && orders.length > 0) {
+      // Calculate summary stats
+      const successCount = orders.filter(o => o.status === 'SUCCESS').length;
+      const manualCount = orders.filter(o => o.status === 'MANUAL').length;
+      const skippedCount = orders.filter(o => o.status === 'SKIPPED').length;
+      const failedCount = orders.filter(o => o.status === 'FAILED').length;
+
+      const summaryHeader = `
+        <div class="order-summary-header">
+          📦 Order Summary - ${orders.length} ${orders.length === 1 ? 'item' : 'items'}
+          <div class="summary-stats">
+            ${successCount > 0 ? `<span class="stat-success">✅ ${successCount}</span>` : ''}
+            ${manualCount > 0 ? `<span class="stat-manual">🖐️ ${manualCount}</span>` : ''}
+            ${skippedCount > 0 ? `<span class="stat-skipped">⏭️ ${skippedCount}</span>` : ''}
+            ${failedCount > 0 ? `<span class="stat-failed">❌ ${failedCount}</span>` : ''}
+          </div>
+        </div>`;
+      logHTML(summaryHeader);
+
+      let tableHtml = `
+        <table class="order-summary-table">
+          <tr>
+            <th>Product</th>
+            <th>Site</th>
+            <th>Qty</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+      `;
+
+      orders.forEach((order, index) => {
+        const siteName = order.site || 'Unknown';
+        const productName = order.itemName || 'Product';
+        const sku = order.sku ? `<span class="order-sku">${order.sku}</span>` : '';
+        const qty = order.quantity || 1;
+        const orderUrl = order.url || '#';
+        const status = order.status || 'SUCCESS';
+
+        // Status badge styling
+        const statusBadges = {
+          'SUCCESS': { class: 'status-success', icon: '✅', label: 'Added' },
+          'FAILED': { class: 'status-failed', icon: '❌', label: 'Failed' },
+          'MANUAL': { class: 'status-manual', icon: '🖐️', label: 'Manual' },
+          'SKIPPED': { class: 'status-skipped', icon: '⏭️', label: 'Skipped' },
+          'EMAIL': { class: 'status-email', icon: '📧', label: 'Email' }
+        };
+
+        const badge = statusBadges[status] || statusBadges['SUCCESS'];
+
+        // Link text based on status
+        const linkText = status === 'SUCCESS' ? 'View Cart' :
+          status === 'MANUAL' ? 'Go to Site' :
+            status === 'SKIPPED' ? '—' : 'Retry';
+        const linkHtml = status !== 'SKIPPED' && orderUrl !== '#'
+          ? `<a href="${orderUrl}" target="_blank">${linkText}</a>`
+          : `<span class="no-link">—</span>`;
+
+        tableHtml += `
+          <tr class="order-row ${badge.class}">
+            <td>
+              <div class="product-info">
+                <span class="product-name">${productName}</span>
+                ${sku}
+              </div>
+            </td>
+            <td class="site-name">${siteName}</td>
+            <td class="qty-cell">${qty}</td>
+            <td><span class="status-badge ${badge.class}">${badge.icon} ${badge.label}</span></td>
+            <td class="action-cell">${linkHtml}</td>
+          </tr>
+        `;
+      });
+
+      tableHtml += `</table>`;
+      logHTML(tableHtml);
+    } else {
+      log("No orders were processed.");
+    }
+
     log(`📋 Review your shopping carts and complete checkout when ready.`);
 
-    // Mark task as completed
+    // Mark task as complete
+    setTaskActive(false);
+
     if (currentTaskId) {
       updateTaskProgress(currentTaskId, { status: 'completed' });
       currentTaskId = null;
@@ -579,11 +773,11 @@ chrome.runtime.onMessage.addListener(msg => {
     // Add search more / cancel buttons
     tableHtml += `
       <div class="agent-buttons" style="margin-top: 8px;">
+        <button class="agent-btn" style="background: linear-gradient(135deg, #1a3a5c, #143d2b); color: #7dffb3; border: 1px solid rgba(125,255,179,0.2);" data-action="agent-search-more">
+          🔍 Search More
+        </button>
         <button class="agent-btn handle-it" data-action="agent-cancel">
           Cancel
-        </button>
-        <button class="agent-btn" style="background: #1a1a2e;" data-action="agent-search-more">
-          🔍 Search More
         </button>
       </div>
     `;
@@ -610,13 +804,64 @@ chrome.runtime.onMessage.addListener(msg => {
   if (msg.type === "SIDE_PANEL_AGENT_FAILED") {
     const { reason } = msg.payload;
 
-    // Remove status indicator
     const existingStatus = document.querySelector('.agent-status');
     if (existingStatus) existingStatus.remove();
 
-    log(`❌ Agent failed: ${reason}`, "error");
+    log(`❌ Search failed: ${reason}`, "error");
     log(`Moving to next item...`);
     savePhase("IDLE");
+  }
+
+  if (msg.type === "SIDE_PANEL_AGENT_EXECUTION_FAILED") {
+    const { reason, site, url, item } = msg.payload;
+
+    const existingStatus = document.querySelector('.agent-status');
+    if (existingStatus) existingStatus.remove();
+
+    log(`⚠️ Failed to add to cart on ${site}`, "error");
+    log(reason);
+
+    const buttonsHtml = `
+      <div class="agent-buttons vertical">
+        <button class="agent-btn" style="background: linear-gradient(135deg, #2a2a35, #1a1a25); color: #d6d6db; border: 1px solid #3a3a45;"
+          data-action="agent-handle-manually">
+          I'll Handle It Myself
+        </button>
+        <button class="agent-btn" style="background: linear-gradient(135deg, #1a3a5c, #143d2b); color: #7dffb3; border: 1px solid rgba(125,255,179,0.2);"
+          data-action="agent-try-another">
+          🔍 Try Another Website
+        </button>
+      </div>
+    `;
+
+    logHTML(buttonsHtml);
+    savePhase("AGENT_EXECUTION_FAILED");
+  }
+
+  if (msg.type === "SIDE_PANEL_SET_QTY_FAILED") {
+    const { item, url, site, reason } = msg.payload;
+
+    const existingStatus = document.querySelector('.agent-status');
+    if (existingStatus) existingStatus.remove();
+
+    log(`⚠️ Could not set quantity on ${site}`, "error");
+    log(reason);
+
+    const buttonsHtml = `
+      <div class="agent-buttons vertical">
+        <button class="agent-btn" style="background: linear-gradient(135deg, #2a2a35, #1a1a25); color: #d6d6db; border: 1px solid #3a3a45;"
+          data-action="set-qty-handle">
+          I'll Handle It Myself
+        </button>
+        <button class="agent-btn" style="background: linear-gradient(135deg, #1a3a5c, #143d2b); color: #7dffb3; border: 1px solid rgba(125,255,179,0.2);"
+          data-action="set-qty-another">
+          🔍 Choose Another Website
+        </button>
+      </div>
+    `;
+
+    logHTML(buttonsHtml);
+    savePhase("SET_QTY_CHOICE");
   }
 });
 
@@ -678,6 +923,30 @@ messagesEl.addEventListener('click', (e) => {
       chrome.runtime.sendMessage({ type: "AGENT_CANCEL" });
       log("Agent search cancelled");
       savePhase("IDLE");
+      break;
+
+    case 'set-qty-handle':
+      chrome.runtime.sendMessage({ type: "SET_QTY_HANDLE_MANUALLY" });
+      log("You'll handle quantity setting manually");
+      savePhase("IDLE");
+      break;
+
+    case 'set-qty-another':
+      chrome.runtime.sendMessage({ type: "SET_QTY_CHOOSE_ANOTHER" });
+      log("🔍 Searching for another website...");
+      savePhase("SEARCHING");
+      break;
+
+    case 'agent-handle-manually':
+      chrome.runtime.sendMessage({ type: "AGENT_HANDLE_MANUALLY" });
+      log("You'll handle this manually");
+      savePhase("IDLE");
+      break;
+
+    case 'agent-try-another':
+      chrome.runtime.sendMessage({ type: "AGENT_TRY_ANOTHER" });
+      log("🔍 Searching for another website...");
+      savePhase("SEARCHING");
       break;
   }
 });
