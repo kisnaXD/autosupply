@@ -1,5 +1,10 @@
+// Suppress errors from showing in Chrome's error panel
+window.onerror = () => true;
+window.onunhandledrejection = (e) => { e.preventDefault(); return true; };
+
 const runBtn = document.getElementById("run-btn");
 const resumeBtn = document.getElementById("resume-btn");
+const statsBtn = document.getElementById("stats-btn");
 const btnYes = document.getElementById("btn-yes");
 const btnNo = document.getElementById("btn-no");
 const sendBtn = document.getElementById("send-btn");
@@ -9,9 +14,15 @@ const decisionArea = document.getElementById("decision-area");
 const messagesEl = document.getElementById("messages");
 const welcomeEl = document.getElementById("welcome");
 
+// Onboarding elements
+const onboardingEl = document.getElementById("onboarding");
+const mainAppEl = document.getElementById("main-app");
+const onboardingForm = document.getElementById("onboarding-form");
+
 const LOG_KEY = "AUTOSUPPLY_LOGS";
 const PHASE_KEY = "AUTOSUPPLY_PHASE";
 const TASKS_KEY = "AUTOSUPPLY_TASKS";
+const COMPANY_INFO_KEY = "AUTOSUPPLY_COMPANY_INFO";
 
 let phase = "INIT";
 let lastRecommendations = null;
@@ -312,7 +323,13 @@ runBtn.onclick = async () => {
 
   const data = await res.json();
   lastRecommendations = data.recommendations;
-  fullInventory = data.inventory;
+  fullInventory = data.rawInventory || data.inventory;
+
+  if (!lastRecommendations || !lastRecommendations.recommendations) {
+    log("No recommendations received", "error");
+    savePhase("IDLE");
+    return;
+  }
 
   log("Analysis Complete");
   logHTML(renderTable(lastRecommendations.recommendations));
@@ -400,14 +417,22 @@ btnNo.onclick = () => {
   }
 };
 
-function showNextEmail() {
+async function showNextEmail() {
   if (currentEmailIndex >= pendingEmailPoItems.length) {
     if (approvedEmailPoItems.length > 0) {
       log(`📧 Sending ${approvedEmailPoItems.length} Approved Email(s)`);
+
+      // Get company info from storage to include in PO
+      const result = await chrome.storage.local.get(COMPANY_INFO_KEY);
+      const companyInfo = result[COMPANY_INFO_KEY] || {};
+
       fetch("http://localhost:3001/send-email-po", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approvals: approvedEmailPoItems })
+        body: JSON.stringify({
+          approvals: approvedEmailPoItems,
+          companyInfo: companyInfo
+        })
       });
     } else {
       log("No emails approved");
@@ -980,3 +1005,224 @@ resumeBtn.onclick = async () => {
 checkForResumableTask();
 
 restore();
+
+// ========== Onboarding Logic ==========
+
+async function checkOnboarding() {
+  const result = await chrome.storage.local.get(COMPANY_INFO_KEY);
+  const companyInfo = result[COMPANY_INFO_KEY];
+
+  if (companyInfo && companyInfo.name) {
+    // Company info exists - show main app
+    showMainApp();
+  } else {
+    // First time - show onboarding
+    showOnboarding();
+  }
+}
+
+function showOnboarding() {
+  if (onboardingEl) onboardingEl.classList.remove('hidden');
+  if (mainAppEl) mainAppEl.style.display = 'none';
+}
+
+function showMainApp() {
+  if (onboardingEl) onboardingEl.classList.add('hidden');
+  if (mainAppEl) mainAppEl.style.display = 'flex';
+}
+
+// Handle onboarding form submission
+if (onboardingForm) {
+  onboardingForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const companyName = document.getElementById('company-name').value.trim();
+    const companyAddress = document.getElementById('company-address').value.trim();
+    const companyCity = document.getElementById('company-city').value.trim();
+    const companyPhone = document.getElementById('company-phone').value.trim();
+
+    if (!companyName || !companyAddress || !companyCity || !companyPhone) {
+      return;
+    }
+
+    const companyInfo = {
+      name: companyName,
+      address: companyAddress,
+      city: companyCity,
+      phone: companyPhone,
+      savedAt: Date.now()
+    };
+
+    await chrome.storage.local.set({ [COMPANY_INFO_KEY]: companyInfo });
+
+    // Transition to main app
+    showMainApp();
+    log("Welcome to AutoSupply!");
+  });
+}
+
+// Initialize onboarding check
+checkOnboarding();
+
+// ========== Stats Dashboard ==========
+
+statsBtn.onclick = async () => {
+  let inventoryToUse = fullInventory;
+
+  // If no cached inventory, fetch directly from the sheet
+  if (!inventoryToUse || inventoryToUse.length === 0) {
+    log("📊 Fetching sheet data for statistics...");
+
+    // Get the current tab URL
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab.url.includes("docs.google.com/spreadsheets")) {
+      log("Please open a Google Sheet to view statistics", "error");
+      return;
+    }
+
+    try {
+      const fetchRes = await fetch("http://localhost:3001/fetch-sheet-data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ spreadsheetUrl: tab.url })
+      });
+
+      const fetchData = await fetchRes.json();
+      if (!fetchData.success || !fetchData.inventory) {
+        log("Failed to fetch sheet data: " + (fetchData.error || "Unknown error"), "error");
+        return;
+      }
+
+      inventoryToUse = fetchData.inventory;
+      fullInventory = inventoryToUse; // Cache for future use
+      log(`Loaded ${inventoryToUse.length} items from sheet`);
+    } catch (e) {
+      log("Error fetching sheet: " + e.message, "error");
+      return;
+    }
+  }
+
+  log("📊 Loading inventory statistics...");
+
+  try {
+    const res = await fetch("http://localhost:3001/inventory-stats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ inventory: inventoryToUse })
+    });
+
+    const data = await res.json();
+
+    if (!data.success || !data.stats) {
+      log("Failed to load stats", "error");
+      return;
+    }
+
+    renderStatsDashboard(data.stats);
+  } catch (e) {
+    log("Error loading stats: " + e.message, "error");
+  }
+};
+
+function renderStatsDashboard(stats) {
+  const formatCurrency = (val) => `₹${val.toLocaleString('en-IN')}`;
+
+  let html = `
+    <div class="stats-dashboard">
+      <div class="stats-header">
+        <h3>📊 Inventory Analytics</h3>
+        <button class="stats-close" onclick="this.closest('.stats-dashboard').remove()">✕</button>
+      </div>
+      
+      <div class="stats-summary">
+        <div class="stat-card">
+          <div class="stat-value">${stats.totalSKUs}</div>
+          <div class="stat-label">Total SKUs</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value">${formatCurrency(stats.totalInventoryValue)}</div>
+          <div class="stat-label">Inventory Value</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" style="color: ${stats.criticalItems > 0 ? '#ff8a8a' : '#7dffb3'}">${stats.criticalItems}</div>
+          <div class="stat-label">Critical Items</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" style="color: ${stats.lowStockItems > 0 ? '#ffcc00' : '#7dffb3'}">${stats.lowStockItems}</div>
+          <div class="stat-label">Low Stock</div>
+        </div>
+      </div>
+  `;
+
+  // Top Revenue Generators
+  if (stats.topRevenue?.length > 0) {
+    html += `
+      <div class="stat-section">
+        <div class="stat-section-title">💰 Top Revenue Generators (Daily)</div>
+        <div class="stat-list">
+          ${stats.topRevenue.map(item => `
+            <div class="stat-item">
+              <span class="stat-item-name">${item.name || item.sku}</span>
+              <span class="stat-item-value">${formatCurrency(item.dailyRevenue.toFixed(0))}/day</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  // Top Demand Items
+  if (stats.topDemand?.length > 0) {
+    html += `
+      <div class="stat-section">
+        <div class="stat-section-title">📈 Highest Demand</div>
+        <div class="stat-list">
+          ${stats.topDemand.map(item => `
+            <div class="stat-item">
+              <span class="stat-item-name">${item.name || item.sku}</span>
+              <span class="stat-item-value">${item.avgDailyDemand}/day</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  // Days Until Stockout
+  if (stats.daysUntilStockout?.length > 0) {
+    html += `
+      <div class="stat-section">
+        <div class="stat-section-title">⚠️ Running Low (Days Until Stockout)</div>
+        <div class="stat-list">
+          ${stats.daysUntilStockout.map(item => `
+            <div class="stat-item">
+              <span class="stat-item-name">${item.name || item.sku}</span>
+              <span class="stat-item-value ${item.daysLeft < 7 ? 'danger' : 'warning'}">${item.daysLeft} days</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  // Below Min Stock
+  if (stats.belowMinStock?.length > 0) {
+    html += `
+      <div class="stat-section">
+        <div class="stat-section-title">🔴 Below Minimum Stock</div>
+        <div class="stat-list">
+          ${stats.belowMinStock.map(item => `
+            <div class="stat-item">
+              <span class="stat-item-name">${item.name || item.sku}</span>
+              <span class="stat-item-value danger">${item.onHand}/${item.minStock}</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  html += `</div>`;
+
+  logHTML(html);
+}

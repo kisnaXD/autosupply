@@ -1,3 +1,7 @@
+// Suppress errors from Chrome's error panel
+self.onerror = () => true;
+self.onunhandledrejection = (e) => { e.preventDefault?.(); return true; };
+
 import { decideExecution } from "./agent/decision.js";
 
 let executionQueue = [];

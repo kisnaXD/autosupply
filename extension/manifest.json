@@ -8,7 +8,14 @@
     "storage",
     "sidePanel"
   ],
-  "host_permissions": ["<all_urls>"],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "icons": {
+    "16": "content/Gemini_Generated_Image_xq3gxbxq3gxbxq3g.png",
+    "48": "content/Gemini_Generated_Image_xq3gxbxq3gxbxq3g.png",
+    "128": "content/Gemini_Generated_Image_xq3gxbxq3gxbxq3g.png"
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -17,6 +24,10 @@
     "default_path": "sidepanel/sidepanel.html"
   },
   "action": {
-    "default_title": "AutoSupply"
+    "default_title": "AutoSupply",
+    "default_icon": {
+      "16": "content/Gemini_Generated_Image_xq3gxbxq3gxbxq3g.png",
+      "48": "content/Gemini_Generated_Image_xq3gxbxq3gxbxq3g.png"
+    }
   }
 }

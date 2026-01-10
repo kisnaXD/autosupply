@@ -1,2 +1,38 @@
-node_modules
+# Dependencies
+node_modules/
+
+# Environment variables (contains secrets)
+.env
 *.env
+.env.local
+.env.*.local
+
+# Generated files
+autosupply-backend/tmp/
+*.pdf
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# IDE / Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+npm-debug.log*
+
+# Optional: lock files (uncomment if you don't want to commit)
+# package-lock.json
+
+# Build outputs
+dist/
+build/
