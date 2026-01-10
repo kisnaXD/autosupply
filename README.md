@@ -50,14 +50,8 @@ This document contains all necessary steps that are to be taken to try out AutoS
 ## 4. Backend Environment Setup (`.env`)
 
 ### Steps
-1. Navigate into the backend folder:
-   ```bash
-   cd autosupply-backend
-   ```
-2. Copy the example file:
-   ```bash
-   cp .env.example .env
-   ```
+1. Navigate into the backend folder
+2. Create the .env file
 3. Open `.env` and add:
    ```env
    GROQ_API_KEY="Replace this with your Groq API Key"
@@ -65,7 +59,7 @@ This document contains all necessary steps that are to be taken to try out AutoS
    MAIL_PASS="Replace this with the 16 character password you copied"
    ```
 
-⚠️ The backend will **exit immediately** if this key is missing.
+⚠️ The backend will **exit immediately** if the Groq API key is missing.
 
 ---
 
@@ -111,3 +105,5 @@ AutoSupply backend running on http://localhost:3001
 4. Click **Run Agent**
 ---
 
+## Note : 
+Groq may show rate limiting errors on the server.js console for daily usage limits on the free tier. To deal with this, go to Groq and upgrade to a pay-as-you-go tier API key. The API key will not charge you as long as you are under the daily usage limits, and you can refer to table attached in our report document.
