@@ -1,0 +1,16 @@
+{
+  "dependencies": {
+    "axios": "^1.13.2",
+    "dotenv": "^17.2.3",
+    "express": "^5.2.1",
+    "fs": "^0.0.1-security",
+    "node-fetch": "^2.7.0",
+    "nodemailer": "^7.0.12",
+    "papaparse": "^5.5.3",
+    "path": "^0.12.7",
+    "pdfkit": "^0.17.2",
+    "playwright": "^1.57.0",
+    "sharp": "^0.34.5",
+    "tesseract.js": "^7.0.0"
+  }
+}

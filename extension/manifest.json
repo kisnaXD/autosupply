@@ -1,23 +1,33 @@
 {
   "manifest_version": 3,
-  "name": "AutoSupply Agent v2",
-  "version": "0.1",
-  "action": {
-    "default_popup": "popup.html"
+  "name": "AutoSupply",
+  "version": "1.0",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "icons": {
+    "16": "content/Gemini_Generated_Image_xq3gxbxq3gxbxq3g.png",
+    "48": "content/Gemini_Generated_Image_xq3gxbxq3gxbxq3g.png",
+    "128": "content/Gemini_Generated_Image_xq3gxbxq3gxbxq3g.png"
   },
-  "permissions": ["activeTab", "scripting", "storage"],
-  "host_permissions": ["*://*/*"],
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "*://docs.google.com/spreadsheets/*",
-        "*://docs.google.com/spreadsheets/d/*/pubhtml*"
-    ],
-      "js": ["content/executor.js"]
+  "side_panel": {
+    "default_path": "sidepanel/sidepanel.html"
+  },
+  "action": {
+    "default_title": "AutoSupply",
+    "default_icon": {
+      "16": "content/Gemini_Generated_Image_xq3gxbxq3gxbxq3g.png",
+      "48": "content/Gemini_Generated_Image_xq3gxbxq3gxbxq3g.png"
     }
-  ]
+  }
 }
