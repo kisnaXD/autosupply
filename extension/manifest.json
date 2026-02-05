@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "AutoSupply Agent v2",
+  "version": "0.1",
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["*://*/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://docs.google.com/spreadsheets/*",
+        "*://docs.google.com/spreadsheets/d/*/pubhtml*"
+    ],
+      "js": ["content/executor.js"]
+    }
+  ]
+}
